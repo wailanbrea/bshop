@@ -17,7 +17,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->trustProxies(headers: Request::HEADER_X_FORWARDED_PROTO | Request::HEADER_X_FORWARDED_FOR);
         $middleware->statefulApi();
-        $middleware->validateCsrfTokens(except: ['webhooks/whatsapp']);
+        $middleware->validateCsrfTokens(except: ['webhooks/whatsapp', 'webhooks/easypost']);
         $middleware->alias([
             'auth.session' => AuthenticateSession::class,
             'active' => EnsureActiveUser::class,

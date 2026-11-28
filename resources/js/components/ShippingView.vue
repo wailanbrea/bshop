@@ -1,0 +1,818 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue';
+import { api, errorMessage } from '../api';
+import { amount } from '../catalog';
+import type { Business, Store } from '../types';
+
+type ShippingAddressForm = {
+    name: string;
+    company?: string;
+    street1: string;
+    street2: string;
+    city: string;
+    state: string;
+    zip: string;
+    country: string;
+    phone: string;
+    email: string;
+};
+
+type PackagePreset = {
+    id: string;
+    name: string;
+    length: number;
+    width: number;
+    height: number;
+    weight_oz: number;
+};
+
+type ShippingSettingsData = {
+    store_id: number;
+    provider: string;
+    mode: 'test' | 'production';
+    has_test_api_key: boolean;
+    has_production_api_key: boolean;
+    has_webhook_secret: boolean;
+    active_key_configured: boolean;
+    label_format: 'PDF' | 'PNG' | 'ZPL';
+    label_size: '4x6';
+    default_from_address: ShippingAddressForm;
+    package_presets: PackagePreset[];
+    webhook_url: string;
+};
+
+type PendingOrder = {
+    id: number;
+    number: string;
+    order_kind: string;
+    status: string;
+    grand_total: string;
+    shipping_total: string;
+    currency: string;
+    created_at: string | null;
+    customer: {
+        id: number;
+        full_name: string;
+        phone: string | null;
+        email: string | null;
+        address: string | null;
+        shipping_address: ShippingAddressForm;
+    } | null;
+};
+
+type RateOption = {
+    id: string;
+    carrier: string;
+    service: string;
+    rate: string;
+    currency: string;
+    delivery_days: number | null;
+    delivery_date: string | null;
+};
+
+type ShipmentRecord = {
+    id: number;
+    order_id: number | null;
+    customer_id: number | null;
+    mode: 'test' | 'production';
+    status: 'quoted' | 'purchased' | 'voided';
+    carrier: string | null;
+    service: string | null;
+    rate_amount: string | null;
+    currency: string;
+    tracking_code: string | null;
+    tracking_status: string | null;
+    tracker_public_url: string | null;
+    label_url: string | null;
+    label_format: string;
+    refund_status: string | null;
+    to_address: ShippingAddressForm | null;
+    purchased_at: string | null;
+    created_at: string | null;
+    customer?: { id: number; full_name: string; phone: string | null } | null;
+    order?: { id: number; basket_number: string | null; grand_total: string; currency: string } | null;
+};
+
+const props = defineProps<{
+    business: Business;
+    store?: Store;
+    permissions: string[];
+}>();
+
+const root = computed(() => (props.store ? `/business/stores/${props.store.id}/shipping` : ''));
+const canManageSettings = computed(() => props.permissions.includes('business.manage'));
+const canCreate = computed(() => props.permissions.includes('sales.create'));
+
+const activeTab = ref<'create' | 'history' | 'settings'>('create');
+const loading = ref(false);
+const busy = ref(false);
+const error = ref('');
+const notice = ref('');
+
+// Settings state
+const settings = ref<ShippingSettingsData | null>(null);
+const settingsForm = ref({
+    mode: 'test' as 'test' | 'production',
+    test_api_key: '',
+    production_api_key: '',
+    webhook_secret: '',
+    label_format: 'PDF' as 'PDF' | 'PNG' | 'ZPL',
+    label_size: '4x6' as '4x6',
+    default_from_address: {
+        name: 'Jk fashion Keylashop',
+        company: 'KeylaShop',
+        street1: '63 TOLLAND ST',
+        street2: '',
+        city: 'EAST HARTFORD',
+        state: 'CT',
+        zip: '06108-3438',
+        country: 'US',
+        phone: '',
+        email: '',
+    } as ShippingAddressForm,
+});
+const testingConnection = ref(false);
+
+// Pending orders & quote state
+const pendingOrders = ref<PendingOrder[]>([]);
+const orderSearch = ref('');
+const selectedOrderId = ref<number | null>(null);
+const selectedCustomerId = ref<number | null>(null);
+const toAddress = ref<ShippingAddressForm>({
+    name: '',
+    street1: '',
+    street2: '',
+    city: '',
+    state: '',
+    zip: '',
+    country: 'US',
+    phone: '',
+    email: '',
+});
+const addressVerified = ref<boolean | null>(null);
+const addressWarnings = ref<string[]>([]);
+const selectedPresetId = ref('');
+const parcel = ref({ length: 6.5, width: 10.5, height: 1.5, weight: 8 });
+const quotedShipment = ref<ShipmentRecord | null>(null);
+const quotedRates = ref<RateOption[]>([]);
+const purchasedShipment = ref<ShipmentRecord | null>(null);
+
+// History state
+const shipments = ref<ShipmentRecord[]>([]);
+const historyStatus = ref('');
+const historyMode = ref('');
+const historySearch = ref('');
+const historyPage = ref(1);
+const historyLastPage = ref(1);
+
+const trackingLabels: Record<string, string> = {
+    unknown: 'Pendiente',
+    pre_transit: 'Etiqueta creada',
+    in_transit: 'En tránsito',
+    out_for_delivery: 'En reparto',
+    delivered: 'Entregado',
+    available_for_pickup: 'Listo para retiro',
+    return_to_sender: 'Devuelto',
+    failure: 'Incidencia',
+    cancelled: 'Cancelado',
+    error: 'Error',
+};
+
+function applyPreset(presetId: string) {
+    selectedPresetId.value = presetId;
+    const found = settings.value?.package_presets.find(p => p.id === presetId);
+    if (found) {
+        parcel.value = {
+            length: Number(found.length),
+            width: Number(found.width),
+            height: Number(found.height),
+            weight: Number(found.weight_oz),
+        };
+    }
+}
+
+function selectPendingOrder(order: PendingOrder) {
+    selectedOrderId.value = order.id;
+    selectedCustomerId.value = order.customer?.id ?? null;
+    addressVerified.value = null;
+    addressWarnings.value = [];
+    quotedShipment.value = null;
+    quotedRates.value = [];
+    purchasedShipment.value = null;
+    error.value = '';
+    notice.value = '';
+    if (order.customer?.shipping_address) {
+        toAddress.value = { ...order.customer.shipping_address };
+    } else {
+        toAddress.value = {
+            name: order.customer?.full_name || '',
+            street1: '',
+            street2: '',
+            city: '',
+            state: '',
+            zip: '',
+            country: 'US',
+            phone: order.customer?.phone || '',
+            email: order.customer?.email || '',
+        };
+    }
+}
+
+function startManualShipment() {
+    selectedOrderId.value = null;
+    selectedCustomerId.value = null;
+    addressVerified.value = null;
+    addressWarnings.value = [];
+    quotedShipment.value = null;
+    quotedRates.value = [];
+    purchasedShipment.value = null;
+    toAddress.value = {
+        name: '',
+        street1: '',
+        street2: '',
+        city: '',
+        state: '',
+        zip: '',
+        country: 'US',
+        phone: '',
+        email: '',
+    };
+}
+
+async function loadSettings(autoSwitchTab = false) {
+    if (!root.value) return;
+    try {
+        const res = (await api.get(`${root.value}/settings`)).data.data as ShippingSettingsData;
+        settings.value = res;
+        settingsForm.value = {
+            mode: res.mode,
+            test_api_key: '',
+            production_api_key: '',
+            webhook_secret: '',
+            label_format: res.label_format,
+            label_size: res.label_size,
+            default_from_address: {
+                name: res.default_from_address?.name || '',
+                company: res.default_from_address?.company || '',
+                street1: res.default_from_address?.street1 || '',
+                street2: res.default_from_address?.street2 || '',
+                city: res.default_from_address?.city || '',
+                state: res.default_from_address?.state || '',
+                zip: res.default_from_address?.zip || '',
+                country: res.default_from_address?.country || 'US',
+                phone: res.default_from_address?.phone || '',
+                email: res.default_from_address?.email || '',
+            },
+        };
+        if (res.package_presets?.length && !selectedPresetId.value) {
+            applyPreset(res.package_presets[0].id);
+        }
+        if (autoSwitchTab && !res.active_key_configured && canManageSettings.value) {
+            activeTab.value = 'settings';
+        }
+    } catch (e) {
+        error.value = errorMessage(e);
+    }
+}
+
+async function loadPendingOrders() {
+    if (!root.value) return;
+    try {
+        const res = await api.get(`${root.value}/pending-orders`, {
+            params: { q: orderSearch.value.trim() || undefined },
+        });
+        pendingOrders.value = Array.isArray(res.data?.data) ? res.data.data : [];
+    } catch (e) {
+        error.value = errorMessage(e);
+    }
+}
+
+async function loadHistory(targetPage = 1) {
+    if (!root.value) return;
+    loading.value = true;
+    try {
+        const res = await api.get(`${root.value}/shipments`, {
+            params: {
+                status: historyStatus.value || undefined,
+                mode: historyMode.value || undefined,
+                q: historySearch.value.trim() || undefined,
+                page: targetPage,
+            },
+        });
+        shipments.value = Array.isArray(res.data?.data) ? res.data.data : [];
+        historyPage.value = Number(res.data?.meta?.current_page || targetPage);
+        historyLastPage.value = Math.max(1, Number(res.data?.meta?.last_page || 1));
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        loading.value = false;
+    }
+}
+
+async function saveSettings() {
+    if (!root.value || busy.value) return;
+    busy.value = true;
+    error.value = '';
+    notice.value = '';
+    try {
+        const payload = {
+            mode: settingsForm.value.mode,
+            test_api_key: settingsForm.value.test_api_key.trim() || null,
+            production_api_key: settingsForm.value.production_api_key.trim() || null,
+            webhook_secret: settingsForm.value.webhook_secret.trim() || null,
+            label_format: settingsForm.value.label_format,
+            label_size: settingsForm.value.label_size,
+            default_from_address: settingsForm.value.default_from_address,
+            package_presets: settings.value?.package_presets || [],
+        };
+        const res = (await api.patch(`${root.value}/settings`, payload)).data.data as ShippingSettingsData;
+        settings.value = res;
+        settingsForm.value.test_api_key = '';
+        settingsForm.value.production_api_key = '';
+        settingsForm.value.webhook_secret = '';
+        notice.value = 'Configuración de EasyPost guardada correctamente.';
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        busy.value = false;
+    }
+}
+
+async function testConnection() {
+    if (!root.value || testingConnection.value) return;
+    testingConnection.value = true;
+    error.value = '';
+    notice.value = '';
+    try {
+        const res = (await api.post(`${root.value}/test-connection`)).data.data;
+        notice.value = res.message || 'Conexión verificada con EasyPost.';
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        testingConnection.value = false;
+    }
+}
+
+async function verifyRecipientAddress() {
+    if (!root.value || busy.value) return;
+    busy.value = true;
+    error.value = '';
+    notice.value = '';
+    addressWarnings.value = [];
+    try {
+        const res = (await api.post(`${root.value}/verify-address`, toAddress.value)).data.data;
+        addressVerified.value = Boolean(res.verified);
+        if (res.address) {
+            toAddress.value = { ...toAddress.value, ...res.address };
+        }
+        if (Array.isArray(res.errors) && res.errors.length) {
+            addressWarnings.value = res.errors.map((err: any) => err.message || String(err));
+        }
+        notice.value = res.verified
+            ? 'Dirección verificada y normalizada por EasyPost.'
+            : 'EasyPost devolvió observaciones sobre esta dirección. Revísala antes de comprar.';
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        busy.value = false;
+    }
+}
+
+async function quoteRates() {
+    if (!root.value || busy.value) return;
+    busy.value = true;
+    error.value = '';
+    notice.value = '';
+    quotedShipment.value = null;
+    quotedRates.value = [];
+    purchasedShipment.value = null;
+    try {
+        const res = (await api.post(`${root.value}/quote`, {
+            order_id: selectedOrderId.value,
+            customer_id: selectedCustomerId.value,
+            to_address: toAddress.value,
+            parcel: parcel.value,
+        })).data.data;
+        quotedShipment.value = res.shipment;
+        quotedRates.value = Array.isArray(res.rates) ? res.rates : [];
+        if (!quotedRates.value.length) {
+            error.value = 'EasyPost no devolvió tarifas para esta dirección/paquete. Verifica el código postal y peso.';
+        } else {
+            notice.value = `Se encontraron ${quotedRates.value.length} tarifas disponibles.`;
+        }
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        busy.value = false;
+    }
+}
+
+async function buyLabel(rate: RateOption) {
+    if (!root.value || !quotedShipment.value || busy.value) return;
+    const modeLabel = quotedShipment.value.mode === 'production' ? 'PRODUCCIÓN (se cobrará en EasyPost)' : 'PRUEBAS (sin costo real)';
+    if (!window.confirm(`¿Comprar etiqueta ${rate.carrier} ${rate.service} por ${amount(rate.rate, rate.currency)} en modo ${modeLabel}?`)) {
+        return;
+    }
+    busy.value = true;
+    error.value = '';
+    notice.value = '';
+    try {
+        const bought = (await api.post(`${root.value}/shipments/${quotedShipment.value.id}/buy`, {
+            rate_id: rate.id,
+        })).data.data as ShipmentRecord;
+        purchasedShipment.value = bought;
+        quotedShipment.value = null;
+        quotedRates.value = [];
+        notice.value = `¡Etiqueta comprada! Tracking: ${bought.tracking_code || 'generado'}.`;
+        await Promise.all([loadPendingOrders(), loadHistory(1)]);
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        busy.value = false;
+    }
+}
+
+async function refundShipment(shipment: ShipmentRecord) {
+    if (!root.value || busy.value) return;
+    if (!window.confirm(`¿Solicitar anulación y reembolso de la etiqueta ${shipment.tracking_code || `#${shipment.id}`}?`)) return;
+    busy.value = true;
+    error.value = '';
+    notice.value = '';
+    try {
+        const updated = (await api.post(`${root.value}/shipments/${shipment.id}/refund`)).data.data as ShipmentRecord;
+        shipments.value = shipments.value.map(s => (s.id === updated.id ? updated : s));
+        notice.value = `Solicitud de reembolso enviada (${updated.refund_status || 'submitted'}).`;
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        busy.value = false;
+    }
+}
+
+async function refreshTracking(shipment: ShipmentRecord) {
+    if (!root.value || busy.value) return;
+    busy.value = true;
+    error.value = '';
+    try {
+        const updated = (await api.post(`${root.value}/shipments/${shipment.id}/refresh-tracking`)).data.data as ShipmentRecord;
+        shipments.value = shipments.value.map(s => (s.id === updated.id ? updated : s));
+        notice.value = `Estado actualizado: ${trackingLabels[updated.tracking_status || ''] || updated.tracking_status || 'pendiente'}.`;
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        busy.value = false;
+    }
+}
+
+function openWhatsAppTracking(shipment: ShipmentRecord) {
+    const phoneDigits = (shipment.customer?.phone || shipment.to_address?.phone || '').replace(/\D+/g, '');
+    const name = shipment.customer?.full_name || shipment.to_address?.name || '';
+    const link = shipment.tracker_public_url ? `\nRastreo: ${shipment.tracker_public_url}` : '';
+    const msg = `Hola ${name}, tu pedido ya tiene guía de envío (${shipment.carrier || ''} ${shipment.service || ''}).\nTracking: ${shipment.tracking_code || ''}${link}`;
+    const base = phoneDigits ? `https://wa.me/${phoneDigits}` : 'https://wa.me/';
+    window.open(`${base}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
+}
+
+async function copyText(val: string, label: string) {
+    try {
+        await navigator.clipboard.writeText(val);
+        notice.value = `${label} copiado.`;
+    } catch {
+        error.value = `No se pudo copiar ${label}.`;
+    }
+}
+
+watch([historyStatus, historyMode], () => loadHistory(1));
+watch(() => props.store?.id, async () => {
+    await loadSettings(true);
+    await Promise.all([loadPendingOrders(), loadHistory(1)]);
+});
+
+onMounted(async () => {
+    await loadSettings(true);
+    await Promise.all([loadPendingOrders(), loadHistory(1)]);
+});
+</script>
+
+<template>
+    <div v-if="store" class="ship-shell">
+        <!-- Top Status & Tabs Bar -->
+        <section class="panel ship-header">
+            <div class="ship-status-row">
+                <div class="ship-status-badges">
+                    <span class="ship-pill" :class="settings?.mode === 'production' ? 'is-prod' : 'is-test'">
+                        {{ settings?.mode === 'production' ? 'MODO PRODUCCIÓN' : 'MODO PRUEBAS (TEST)' }}
+                    </span>
+                    <span class="ship-pill" :class="settings?.active_key_configured ? 'is-ok' : 'is-warn'">
+                        {{ settings?.active_key_configured ? 'EasyPost conectado' : 'Falta API Key' }}
+                    </span>
+                </div>
+                <div class="ship-tabs" role="tablist">
+                    <button type="button" class="button" :class="activeTab === 'create' ? 'primary' : 'secondary'" @click="activeTab = 'create'">
+                        Cotizar y comprar
+                    </button>
+                    <button type="button" class="button" :class="activeTab === 'history' ? 'primary' : 'secondary'" @click="activeTab = 'history'; loadHistory(1)">
+                        Historial y rastreo
+                    </button>
+                    <button v-if="canManageSettings" type="button" class="button" :class="activeTab === 'settings' ? 'primary' : 'secondary'" @click="activeTab = 'settings'">
+                        Configuración EasyPost
+                    </button>
+                </div>
+            </div>
+            <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+            <p v-if="notice" class="notice success" role="status">{{ notice }}</p>
+        </section>
+
+        <!-- TAB 1: Create / Quote Label -->
+        <div v-if="activeTab === 'create'" class="ship-workspace">
+            <section class="panel ship-orders-col">
+                <div class="ship-col-head">
+                    <h3>Pedidos sin etiqueta</h3>
+                    <button type="button" class="text-button" @click="startManualShipment">+ Envío manual</button>
+                </div>
+                <input v-model="orderSearch" type="search" placeholder="Buscar pedido o cliente…" @input="loadPendingOrders" />
+                <div v-if="!pendingOrders.length" class="muted ship-empty">No hay pedidos pendientes de etiqueta. Puedes crear un envío manual.</div>
+                <div v-else class="ship-order-list">
+                    <button
+                        v-for="order in pendingOrders"
+                        :key="order.id"
+                        type="button"
+                        class="ship-order-card"
+                        :class="{ 'is-selected': selectedOrderId === order.id }"
+                        @click="selectPendingOrder(order)"
+                    >
+                        <div class="ship-order-top">
+                            <strong>#{{ order.number }}</strong>
+                            <span class="ship-price">{{ amount(order.grand_total, order.currency) }}</span>
+                        </div>
+                        <span class="ship-order-name">{{ order.customer?.full_name || 'Sin cliente' }}</span>
+                        <small class="muted">{{ order.customer?.shipping_address?.street1 || 'Sin dirección guardada' }}</small>
+                    </button>
+                </div>
+            </section>
+
+            <section class="panel ship-form-col">
+                <div v-if="!settings?.active_key_configured" class="notice">
+                    Todavía no has guardado tu <strong>API Key de EasyPost</strong>. Ve a la pestaña <strong>Configuración EasyPost</strong>, pega tu Test API Key y pulsa Guardar.
+                </div>
+
+                <!-- Purchased label result -->
+                <article v-if="purchasedShipment" class="ship-purchased-box">
+                    <div class="ship-col-head">
+                        <strong>Etiqueta lista · {{ purchasedShipment.carrier }} {{ purchasedShipment.service }}</strong>
+                        <span class="ship-pill" :class="purchasedShipment.mode === 'production' ? 'is-prod' : 'is-test'">
+                            {{ purchasedShipment.mode === 'production' ? 'Producción' : 'Prueba' }}
+                        </span>
+                    </div>
+                    <p>Tracking: <strong>{{ purchasedShipment.tracking_code }}</strong> · Costo: <strong class="ship-price">{{ amount(purchasedShipment.rate_amount || '0', purchasedShipment.currency) }}</strong></p>
+                    <div class="ship-actions-row">
+                        <a v-if="purchasedShipment.label_url" :href="purchasedShipment.label_url" target="_blank" rel="noopener noreferrer" class="button primary">
+                            Imprimir / Descargar etiqueta 4×6
+                        </a>
+                        <a v-if="purchasedShipment.tracker_public_url" :href="purchasedShipment.tracker_public_url" target="_blank" rel="noopener noreferrer" class="button secondary">
+                            Ver rastreo
+                        </a>
+                        <button type="button" class="button secondary" @click="openWhatsAppTracking(purchasedShipment)">
+                            Enviar por WhatsApp
+                        </button>
+                    </div>
+                </article>
+
+                <div class="ship-col-head">
+                    <h3>{{ selectedOrderId ? `Destino del pedido #${pendingOrders.find(o => o.id === selectedOrderId)?.number || selectedOrderId}` : 'Dirección de destino' }}</h3>
+                    <button v-if="canCreate" type="button" class="button secondary" :disabled="busy || !settings?.active_key_configured || !toAddress.street1" @click="verifyRecipientAddress">
+                        Verificar dirección
+                    </button>
+                </div>
+                <p v-if="addressVerified === true" class="notice success">Dirección verificada por EasyPost.</p>
+                <p v-else-if="addressVerified === false" class="notice error">Observaciones: {{ addressWarnings.join(' · ') || 'Verifica calle y código postal.' }}</p>
+
+                <div class="ship-grid-2">
+                    <label>Nombre destinatario<input v-model="toAddress.name" maxlength="120" required /></label>
+                    <label>Teléfono<input v-model="toAddress.phone" maxlength="40" /></label>
+                    <label class="ship-span-2">Calle y número (Street 1)<input v-model="toAddress.street1" maxlength="160" required /></label>
+                    <label>Apt / Unidad (Street 2)<input v-model="toAddress.street2" maxlength="160" /></label>
+                    <label>Ciudad<input v-model="toAddress.city" maxlength="120" required /></label>
+                    <label>Estado<input v-model="toAddress.state" maxlength="60" placeholder="NY, FL, NJ…" required /></label>
+                    <label>Código postal (ZIP)<input v-model="toAddress.zip" maxlength="30" required /></label>
+                    <label>País<input v-model="toAddress.country" maxlength="10" placeholder="US" required /></label>
+                    <label>Correo<input v-model="toAddress.email" type="email" maxlength="190" /></label>
+                </div>
+
+                <h3>Paquete y dimensiones</h3>
+                <div class="ship-grid-4">
+                    <label v-if="settings?.package_presets?.length" class="ship-span-4">
+                        Paquete predefinido
+                        <select :value="selectedPresetId" @change="applyPreset(($event.target as HTMLSelectElement).value)">
+                            <option v-for="p in settings.package_presets" :key="p.id" :value="p.id">
+                                {{ p.name }} ({{ p.length }}×{{ p.width }}×{{ p.height }} in · {{ p.weight_oz }} oz)
+                            </option>
+                        </select>
+                    </label>
+                    <label>Largo (in)<input v-model.number="parcel.length" type="number" step="0.1" min="0.1" /></label>
+                    <label>Ancho (in)<input v-model.number="parcel.width" type="number" step="0.1" min="0.1" /></label>
+                    <label>Alto (in)<input v-model.number="parcel.height" type="number" step="0.1" min="0.1" /></label>
+                    <label>Peso (oz)<input v-model.number="parcel.weight" type="number" step="0.1" min="0.1" /></label>
+                </div>
+
+                <div class="ship-actions-row">
+                    <button
+                        v-if="canCreate"
+                        type="button"
+                        class="button primary"
+                        :disabled="busy || !settings?.active_key_configured || !toAddress.name || !toAddress.street1 || !toAddress.city || !toAddress.state || !toAddress.zip"
+                        @click="quoteRates"
+                    >
+                        {{ busy ? 'Consultando EasyPost…' : 'Cotizar tarifas en vivo' }}
+                    </button>
+                </div>
+
+                <!-- Quoted rates -->
+                <section v-if="quotedRates.length" class="ship-rates" aria-label="Tarifas disponibles">
+                    <h3>Tarifas disponibles ({{ quotedShipment?.mode === 'production' ? 'Producción' : 'Modo Pruebas' }})</h3>
+                    <div class="ship-rate-list">
+                        <article v-for="rate in quotedRates" :key="rate.id" class="ship-rate-card">
+                            <div class="ship-rate-info">
+                                <strong>{{ rate.carrier }} · {{ rate.service }}</strong>
+                                <small class="muted">{{ rate.delivery_days ? `Entrega estimada: ${rate.delivery_days} ${rate.delivery_days === 1 ? 'día' : 'días'}` : 'Plazo según carrier' }}</small>
+                            </div>
+                            <div class="ship-rate-buy">
+                                <strong class="ship-price">{{ amount(rate.rate, rate.currency) }}</strong>
+                                <button type="button" class="button primary" :disabled="busy" @click="buyLabel(rate)">
+                                    Comprar etiqueta
+                                </button>
+                            </div>
+                        </article>
+                    </div>
+                </section>
+            </section>
+        </div>
+
+        <!-- TAB 2: History & Tracking -->
+        <section v-else-if="activeTab === 'history'" class="panel ship-history">
+            <div class="ship-history-filters">
+                <input v-model="historySearch" type="search" placeholder="Buscar tracking, carrier o cliente…" @keyup.enter="loadHistory(1)" />
+                <select v-model="historyStatus">
+                    <option value="">Todos los estados</option>
+                    <option value="purchased">Comprados</option>
+                    <option value="voided">Anulados / Reembolsados</option>
+                    <option value="quoted">Solo cotizados</option>
+                </select>
+                <select v-model="historyMode">
+                    <option value="">Test y Producción</option>
+                    <option value="test">Solo Pruebas</option>
+                    <option value="production">Solo Producción</option>
+                </select>
+                <button type="button" class="button secondary" :disabled="loading" @click="loadHistory(1)">Buscar</button>
+            </div>
+
+            <p v-if="loading" class="muted">Cargando historial de envíos…</p>
+            <p v-else-if="!shipments.length" class="muted">Todavía no hay envíos registrados en esta sucursal.</p>
+            <div v-else class="ship-history-list">
+                <article v-for="s in shipments" :key="s.id" class="ship-history-card">
+                    <div class="ship-history-top">
+                        <div class="ship-status-badges">
+                            <strong>#{{ s.id }} · {{ s.customer?.full_name || s.to_address?.name || 'Destinatario' }}</strong>
+                            <span class="ship-pill" :class="s.mode === 'production' ? 'is-prod' : 'is-test'">{{ s.mode === 'production' ? 'Prod' : 'Test' }}</span>
+                            <span class="ship-pill is-neutral">{{ s.status === 'purchased' ? (trackingLabels[s.tracking_status || ''] || s.tracking_status || 'Comprado') : s.status === 'voided' ? 'Anulado' : 'Cotizado' }}</span>
+                        </div>
+                        <strong v-if="s.rate_amount" class="ship-price">{{ amount(s.rate_amount, s.currency) }}</strong>
+                    </div>
+                    <p class="muted ship-history-meta">
+                        {{ s.carrier || '—' }} {{ s.service || '' }}
+                        <template v-if="s.tracking_code"> · Tracking: <strong>{{ s.tracking_code }}</strong></template>
+                        <template v-if="s.order"> · Pedido #{{ s.order.basket_number || s.order.id }}</template>
+                    </p>
+                    <div class="ship-actions-row">
+                        <a v-if="s.label_url" :href="s.label_url" target="_blank" rel="noopener noreferrer" class="button primary">Etiqueta 4×6</a>
+                        <a v-if="s.tracker_public_url" :href="s.tracker_public_url" target="_blank" rel="noopener noreferrer" class="button secondary">Rastreo</a>
+                        <button v-if="s.tracking_code" type="button" class="button secondary" @click="copyText(s.tracking_code, 'Tracking')">Copiar tracking</button>
+                        <button v-if="s.tracking_code" type="button" class="button secondary" @click="openWhatsAppTracking(s)">WhatsApp</button>
+                        <button v-if="s.status === 'purchased'" type="button" class="button secondary" :disabled="busy" @click="refreshTracking(s)">Actualizar estado</button>
+                        <button v-if="s.status === 'purchased' && canCreate" type="button" class="button secondary" :disabled="busy" @click="refundShipment(s)">Reembolsar</button>
+                    </div>
+                </article>
+            </div>
+            <div v-if="historyLastPage > 1" class="ship-pagination">
+                <button type="button" class="button secondary" :disabled="historyPage <= 1" @click="loadHistory(historyPage - 1)">Anterior</button>
+                <span>Página {{ historyPage }} de {{ historyLastPage }}</span>
+                <button type="button" class="button secondary" :disabled="historyPage >= historyLastPage" @click="loadHistory(historyPage + 1)">Siguiente</button>
+            </div>
+        </section>
+
+        <!-- TAB 3: EasyPost Settings -->
+        <section v-else-if="activeTab === 'settings' && canManageSettings" class="panel ship-settings">
+            <h3>Conexión con EasyPost</h3>
+            <p class="muted">Tus llaves se guardan cifradas en el servidor y nunca se exponen en el navegador.</p>
+            <div class="ship-grid-2">
+                <label>
+                    Modo activo
+                    <select v-model="settingsForm.mode">
+                        <option value="test">Modo Pruebas (Test API Key — sin cargos)</option>
+                        <option value="production">Modo Producción (Production API Key — etiquetas reales)</option>
+                    </select>
+                </label>
+                <label>
+                    Formato de etiqueta (4×6)
+                    <select v-model="settingsForm.label_format">
+                        <option value="PDF">PDF 4×6 (Universal / Térmica)</option>
+                        <option value="PNG">PNG 4×6</option>
+                        <option value="ZPL">ZPL 4×6 (Zebra / Rollo directa)</option>
+                    </select>
+                </label>
+                <label>
+                    Test API Key {{ settings?.has_test_api_key ? '✓ Guardada' : '(pendiente)' }}
+                    <input v-model="settingsForm.test_api_key" type="password" autocomplete="off" :placeholder="settings?.has_test_api_key ? 'Dejar vacío para conservar la actual' : 'Pega aquí tu EasyPost Test API Key'" />
+                </label>
+                <label>
+                    Production API Key {{ settings?.has_production_api_key ? '✓ Guardada' : '(opcional por ahora)' }}
+                    <input v-model="settingsForm.production_api_key" type="password" autocomplete="off" :placeholder="settings?.has_production_api_key ? 'Dejar vacío para conservar la actual' : 'Pega aquí cuando pases a producción'" />
+                </label>
+                <label>
+                    Webhook Secret (opcional) {{ settings?.has_webhook_secret ? '✓ Guardado' : '' }}
+                    <input v-model="settingsForm.webhook_secret" type="password" autocomplete="off" placeholder="Opcional: firma HMAC de EasyPost" />
+                </label>
+                <label>
+                    URL de Webhook para EasyPost
+                    <div class="ship-inline-copy">
+                        <input :value="settings?.webhook_url || ''" readonly />
+                        <button type="button" class="button secondary" @click="copyText(settings?.webhook_url || '', 'URL de Webhook')">Copiar</button>
+                    </div>
+                </label>
+            </div>
+
+            <h3>Dirección de origen (Ship-From)</h3>
+            <div class="ship-grid-2">
+                <label>Nombre remitente<input v-model="settingsForm.default_from_address.name" maxlength="120" /></label>
+                <label>Empresa<input v-model="settingsForm.default_from_address.company" maxlength="120" /></label>
+                <label class="ship-span-2">Calle y número<input v-model="settingsForm.default_from_address.street1" maxlength="160" /></label>
+                <label>Calle 2 / Suite<input v-model="settingsForm.default_from_address.street2" maxlength="160" /></label>
+                <label>Ciudad<input v-model="settingsForm.default_from_address.city" maxlength="120" /></label>
+                <label>Estado<input v-model="settingsForm.default_from_address.state" maxlength="60" /></label>
+                <label>Código postal<input v-model="settingsForm.default_from_address.zip" maxlength="30" /></label>
+                <label>País<input v-model="settingsForm.default_from_address.country" maxlength="10" /></label>
+                <label>Teléfono<input v-model="settingsForm.default_from_address.phone" maxlength="40" /></label>
+            </div>
+
+            <div class="ship-actions-row">
+                <button type="button" class="button primary" :disabled="busy" @click="saveSettings">
+                    {{ busy ? 'Guardando…' : 'Guardar configuración' }}
+                </button>
+                <button type="button" class="button secondary" :disabled="testingConnection || !settings?.active_key_configured" @click="testConnection">
+                    {{ testingConnection ? 'Probando…' : 'Probar conexión con EasyPost' }}
+                </button>
+            </div>
+        </section>
+    </div>
+    <p v-else class="notice">Selecciona una sucursal autorizada para administrar envíos.</p>
+</template>
+
+<style scoped>
+.ship-shell { display: grid; gap: 18px; }
+.ship-header { display: grid; gap: 12px; }
+.ship-status-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ship-status-badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ship-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.ship-pill { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.ship-pill.is-test { background: #f2ebff; color: #532ea8; border: 1px solid #d7c7fb; }
+.ship-pill.is-prod { background: #e8f8f0; color: #1c6b45; border: 1px solid #bfe6d2; }
+.ship-pill.is-ok { background: #eef9f3; color: #206b47; border: 1px solid #c7ead8; }
+.ship-pill.is-warn { background: #fff6e6; color: #8c5a08; border: 1px solid #f2d5a0; }
+.ship-pill.is-neutral { background: #f4f2f8; color: #4d4264; border: 1px solid #e1dced; }
+.ship-workspace { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.ship-orders-col, .ship-form-col, .ship-history, .ship-settings { display: grid; gap: 14px; min-width: 0; }
+.ship-col-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ship-col-head h3, .ship-form-col h3, .ship-settings h3 { margin: 0; font-size: 16px; color: #362c4d; }
+.ship-order-list { display: grid; gap: 8px; max-height: 540px; overflow-y: auto; }
+.ship-order-card { display: grid; gap: 3px; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid #e6e0f2; background: #fff; cursor: pointer; font: inherit; }
+.ship-order-card.is-selected { background: #f3eeff; border-color: #6b46d9; }
+.ship-order-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ship-order-name { font-size: 13.5px; font-weight: 600; color: #2f2544; }
+.ship-price { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ship-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ship-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.ship-span-2 { grid-column: 1 / -1; }
+.ship-span-4 { grid-column: 1 / -1; }
+.ship-grid-2 label, .ship-grid-4 label { display: grid; gap: 5px; margin: 0; min-width: 0; font-size: 13px; color: #4d4264; }
+.ship-actions-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ship-purchased-box { display: grid; gap: 10px; padding: 14px; border-radius: 14px; background: #eef9f3; border: 1px solid #bfe6d2; }
+.ship-purchased-box p { margin: 0; }
+.ship-rates { display: grid; gap: 10px; padding-top: 8px; border-top: 1px solid #ece7f5; }
+.ship-rate-list { display: grid; gap: 8px; }
+.ship-rate-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-radius: 12px; border: 1px solid #e4def2; background: #fcfbff; }
+.ship-rate-info { display: grid; gap: 2px; min-width: 0; }
+.ship-rate-buy { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ship-history-filters { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)) auto; gap: 10px; }
+.ship-history-list { display: grid; gap: 10px; }
+.ship-history-card { display: grid; gap: 8px; padding: 14px; border-radius: 12px; border: 1px solid #e6e0f2; background: #fff; }
+.ship-history-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ship-history-meta { margin: 0; font-size: 13px; }
+.ship-inline-copy { display: flex; gap: 8px; }
+.ship-inline-copy input { flex: 1; min-width: 0; }
+.ship-pagination { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
+.ship-empty { font-size: 13px; }
+@media (max-width: 900px) {
+    .ship-workspace { grid-template-columns: minmax(0, 1fr); }
+    .ship-grid-2, .ship-grid-4, .ship-history-filters { grid-template-columns: minmax(0, 1fr); }
+}
+</style>

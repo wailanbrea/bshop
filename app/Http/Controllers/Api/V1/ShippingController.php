@@ -1,0 +1,560 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Domain\Business\AuditTrailService;
+use App\Domain\Business\StoreContext;
+use App\Domain\Shipping\EasyPostClient;
+use App\Http\Controllers\Controller;
+use App\Models\Customer;
+use App\Models\SalesOrder;
+use App\Models\Shipment;
+use App\Models\ShippingSetting;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use RuntimeException;
+
+class ShippingController extends Controller
+{
+    private function defaultFromAddress(): array
+    {
+        return [
+            'name' => 'Jk fashion Keylashop',
+            'company' => 'KeylaShop',
+            'street1' => '63 TOLLAND ST',
+            'street2' => '',
+            'city' => 'EAST HARTFORD',
+            'state' => 'CT',
+            'zip' => '06108-3438',
+            'country' => 'US',
+            'phone' => '',
+            'email' => '',
+        ];
+    }
+
+    private function defaultPresets(): array
+    {
+        return [
+            ['id' => 'default-box', 'name' => 'Paquete estándar (6.5×10.5×1.5 in)', 'length' => 6.5, 'width' => 10.5, 'height' => 1.5, 'weight_oz' => 8],
+            ['id' => 'poly-small', 'name' => 'Sobre Poly pequeño (10×13×1 in)', 'length' => 10, 'width' => 13, 'height' => 1, 'weight_oz' => 6],
+            ['id' => 'box-medium', 'name' => 'Caja mediana (12×10×4 in)', 'length' => 12, 'width' => 10, 'height' => 4, 'weight_oz' => 24],
+        ];
+    }
+
+    private function settingForStore(int $storeId): ShippingSetting
+    {
+        return ShippingSetting::firstOrCreate(
+            ['store_id' => $storeId],
+            [
+                'provider' => 'easypost',
+                'mode' => 'test',
+                'label_format' => 'PDF',
+                'label_size' => '4x6',
+                'default_from_address' => $this->defaultFromAddress(),
+                'package_presets' => $this->defaultPresets(),
+            ]
+        );
+    }
+
+    private function presentSettings(ShippingSetting $setting): array
+    {
+        return [
+            'store_id' => $setting->store_id,
+            'provider' => $setting->provider,
+            'mode' => $setting->mode,
+            'has_test_api_key' => ! empty($setting->test_api_key_encrypted),
+            'has_production_api_key' => ! empty($setting->production_api_key_encrypted),
+            'has_webhook_secret' => ! empty($setting->webhook_secret_encrypted),
+            'active_key_configured' => $setting->activeApiKey() !== null,
+            'label_format' => $setting->label_format ?: 'PDF',
+            'label_size' => $setting->label_size ?: '4x6',
+            'default_from_address' => $setting->default_from_address ?: $this->defaultFromAddress(),
+            'package_presets' => $setting->package_presets ?: $this->defaultPresets(),
+            'webhook_url' => url('/webhooks/easypost'),
+        ];
+    }
+
+    public function showSettings(StoreContext $context)
+    {
+        $setting = $this->settingForStore($context->store()->id);
+
+        return response()->json(['data' => $this->presentSettings($setting)]);
+    }
+
+    public function updateSettings(Request $request, StoreContext $context, AuditTrailService $audit)
+    {
+        $data = $request->validate([
+            'mode' => ['required', 'in:test,production'],
+            'test_api_key' => ['nullable', 'string', 'max:255'],
+            'production_api_key' => ['nullable', 'string', 'max:255'],
+            'webhook_secret' => ['nullable', 'string', 'max:255'],
+            'clear_test_api_key' => ['sometimes', 'boolean'],
+            'clear_production_api_key' => ['sometimes', 'boolean'],
+            'clear_webhook_secret' => ['sometimes', 'boolean'],
+            'label_format' => ['required', 'in:PDF,PNG,ZPL'],
+            'label_size' => ['required', 'in:4x6'],
+            'default_from_address' => ['required', 'array'],
+            'default_from_address.name' => ['required', 'string', 'max:120'],
+            'default_from_address.company' => ['nullable', 'string', 'max:120'],
+            'default_from_address.street1' => ['required', 'string', 'max:160'],
+            'default_from_address.street2' => ['nullable', 'string', 'max:160'],
+            'default_from_address.city' => ['required', 'string', 'max:120'],
+            'default_from_address.state' => ['required', 'string', 'max:60'],
+            'default_from_address.zip' => ['required', 'string', 'max:30'],
+            'default_from_address.country' => ['required', 'string', 'max:10'],
+            'default_from_address.phone' => ['nullable', 'string', 'max:40'],
+            'default_from_address.email' => ['nullable', 'email', 'max:190'],
+            'package_presets' => ['nullable', 'array', 'max:20'],
+            'package_presets.*.id' => ['required', 'string', 'max:60'],
+            'package_presets.*.name' => ['required', 'string', 'max:120'],
+            'package_presets.*.length' => ['required', 'numeric', 'min:0.1', 'max:120'],
+            'package_presets.*.width' => ['required', 'numeric', 'min:0.1', 'max:120'],
+            'package_presets.*.height' => ['required', 'numeric', 'min:0.1', 'max:120'],
+            'package_presets.*.weight_oz' => ['required', 'numeric', 'min:0.1', 'max:2400'],
+        ]);
+
+        $setting = $this->settingForStore($context->store()->id);
+        $setting->mode = $data['mode'];
+        $setting->label_format = $data['label_format'];
+        $setting->label_size = $data['label_size'];
+        $setting->default_from_address = $data['default_from_address'];
+        if (array_key_exists('package_presets', $data)) {
+            $setting->package_presets = $data['package_presets'] ?? [];
+        }
+
+        if (! empty($data['clear_test_api_key'])) {
+            $setting->test_api_key_encrypted = null;
+        } elseif (! empty($data['test_api_key'])) {
+            $setting->test_api_key_encrypted = Crypt::encryptString(trim($data['test_api_key']));
+        }
+
+        if (! empty($data['clear_production_api_key'])) {
+            $setting->production_api_key_encrypted = null;
+        } elseif (! empty($data['production_api_key'])) {
+            $setting->production_api_key_encrypted = Crypt::encryptString(trim($data['production_api_key']));
+        }
+
+        if (! empty($data['clear_webhook_secret'])) {
+            $setting->webhook_secret_encrypted = null;
+        } elseif (! empty($data['webhook_secret'])) {
+            $setting->webhook_secret_encrypted = Crypt::encryptString(trim($data['webhook_secret']));
+        }
+
+        $setting->save();
+        $audit->record('shipping.settings.updated', $setting, after: [
+            'mode' => $setting->mode,
+            'label_format' => $setting->label_format,
+            'has_test_api_key' => ! empty($setting->test_api_key_encrypted),
+            'has_production_api_key' => ! empty($setting->production_api_key_encrypted),
+        ], actor: $request->user());
+
+        return response()->json(['data' => $this->presentSettings($setting)]);
+    }
+
+    public function testConnection(StoreContext $context, EasyPostClient $client)
+    {
+        $setting = $this->settingForStore($context->store()->id);
+        $apiKey = $setting->activeApiKey();
+        if (! $apiKey) {
+            return response()->json(['message' => 'Configura primero la API Key de EasyPost para el modo activo ('.($setting->mode === 'production' ? 'Producción' : 'Pruebas').').'], 422);
+        }
+
+        try {
+            $result = $client->testConnection($apiKey);
+
+            return response()->json([
+                'data' => [
+                    'ok' => true,
+                    'mode' => $setting->mode,
+                    'message' => 'Conexión exitosa con EasyPost en modo '.($setting->mode === 'production' ? 'Producción' : 'Pruebas').'.',
+                    'details' => $result,
+                ],
+            ]);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function pendingOrders(Request $request, StoreContext $context)
+    {
+        $storeId = $context->store()->id;
+        $q = trim((string) $request->query('q', ''));
+
+        $query = SalesOrder::with('customer:id,full_name,phone,email,address,shipping_address')
+            ->where('store_id', $storeId)
+            ->whereIn('status', ['confirmed', 'fulfilled', 'reserved'])
+            ->whereNotExists(function ($sub) {
+                $sub->selectRaw('1')
+                    ->from('shipments')
+                    ->whereColumn('shipments.order_id', 'orders.id')
+                    ->where('shipments.status', 'purchased');
+            })
+            ->orderByDesc('id');
+
+        if ($q !== '') {
+            $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q).'%';
+            $query->where(function ($w) use ($pattern) {
+                $w->whereRaw("basket_number LIKE ? ESCAPE '!'", [$pattern])
+                    ->orWhereHas('customer', fn ($c) => $c->whereRaw("full_name LIKE ? ESCAPE '!'", [$pattern])->orWhereRaw("phone LIKE ? ESCAPE '!'", [$pattern]));
+            });
+        }
+
+        $orders = $query->limit(50)->get()->map(function (SalesOrder $order) {
+            $customer = $order->customer;
+            $shipping = is_array($customer?->shipping_address) ? $customer->shipping_address : [];
+
+            return [
+                'id' => $order->id,
+                'number' => $order->basket_number ?: (string) $order->id,
+                'order_kind' => $order->order_kind,
+                'status' => $order->status,
+                'grand_total' => (string) $order->grand_total,
+                'shipping_total' => (string) $order->shipping_total,
+                'currency' => $order->currency,
+                'created_at' => $order->created_at?->toIso8601String(),
+                'shipped_at' => $order->shipped_at?->toIso8601String(),
+                'customer' => $customer ? [
+                    'id' => $customer->id,
+                    'full_name' => $customer->full_name,
+                    'phone' => $customer->phone,
+                    'email' => $customer->email,
+                    'address' => $customer->address,
+                    'shipping_address' => [
+                        'name' => $customer->full_name,
+                        'street1' => $shipping['line1'] ?? '',
+                        'street2' => $shipping['line2'] ?? '',
+                        'city' => $shipping['city'] ?? '',
+                        'state' => $shipping['state'] ?? '',
+                        'zip' => $shipping['postal_code'] ?? '',
+                        'country' => $shipping['country'] ?? 'US',
+                        'phone' => $customer->phone ?? '',
+                        'email' => $customer->email ?? '',
+                    ],
+                ] : null,
+            ];
+        });
+
+        return response()->json(['data' => $orders]);
+    }
+
+    public function indexShipments(Request $request, StoreContext $context)
+    {
+        $storeId = $context->store()->id;
+        $status = $request->query('status');
+        $mode = $request->query('mode');
+        $q = trim((string) $request->query('q', ''));
+
+        $query = Shipment::with(['customer:id,full_name,phone', 'order:id,basket_number,grand_total,currency'])
+            ->where('store_id', $storeId)
+            ->orderByDesc('id');
+
+        if (in_array($status, ['quoted', 'purchased', 'voided'], true)) {
+            $query->where('status', $status);
+        }
+        if (in_array($mode, ['test', 'production'], true)) {
+            $query->where('mode', $mode);
+        }
+        if ($q !== '') {
+            $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q).'%';
+            $query->where(function ($w) use ($pattern) {
+                $w->whereRaw("tracking_code LIKE ? ESCAPE '!'", [$pattern])
+                    ->orWhereRaw("carrier LIKE ? ESCAPE '!'", [$pattern])
+                    ->orWhereHas('customer', fn ($c) => $c->whereRaw("full_name LIKE ? ESCAPE '!'", [$pattern]));
+            });
+        }
+
+        $page = $query->paginate(20);
+
+        return response()->json([
+            'data' => $page->items(),
+            'meta' => [
+                'current_page' => $page->currentPage(),
+                'last_page' => $page->lastPage(),
+                'total' => $page->total(),
+            ],
+        ]);
+    }
+
+    public function verifyAddress(Request $request, StoreContext $context, EasyPostClient $client)
+    {
+        $data = $request->validate([
+            'name' => ['nullable', 'string', 'max:120'],
+            'street1' => ['required', 'string', 'max:160'],
+            'street2' => ['nullable', 'string', 'max:160'],
+            'city' => ['required', 'string', 'max:120'],
+            'state' => ['required', 'string', 'max:60'],
+            'zip' => ['required', 'string', 'max:30'],
+            'country' => ['nullable', 'string', 'max:10'],
+            'phone' => ['nullable', 'string', 'max:40'],
+            'email' => ['nullable', 'email', 'max:190'],
+        ]);
+
+        $setting = $this->settingForStore($context->store()->id);
+        $apiKey = $setting->activeApiKey();
+        if (! $apiKey) {
+            return response()->json(['message' => 'Configura primero tu API Key de EasyPost.'], 422);
+        }
+
+        try {
+            $res = $client->verifyAddress($apiKey, $data);
+            $delivery = $res['verifications']['delivery'] ?? [];
+
+            return response()->json([
+                'data' => [
+                    'verified' => (bool) ($delivery['success'] ?? false),
+                    'errors' => $delivery['errors'] ?? [],
+                    'address' => [
+                        'name' => $res['name'] ?? ($data['name'] ?? ''),
+                        'street1' => $res['street1'] ?? $data['street1'],
+                        'street2' => $res['street2'] ?? ($data['street2'] ?? ''),
+                        'city' => $res['city'] ?? $data['city'],
+                        'state' => $res['state'] ?? $data['state'],
+                        'zip' => $res['zip'] ?? $data['zip'],
+                        'country' => $res['country'] ?? ($data['country'] ?? 'US'),
+                        'phone' => $res['phone'] ?? ($data['phone'] ?? ''),
+                        'email' => $res['email'] ?? ($data['email'] ?? ''),
+                    ],
+                ],
+            ]);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function quote(Request $request, StoreContext $context, EasyPostClient $client)
+    {
+        $data = $request->validate([
+            'order_id' => ['nullable', 'integer', 'min:1'],
+            'customer_id' => ['nullable', 'integer', 'min:1'],
+            'to_address' => ['required', 'array'],
+            'to_address.name' => ['required', 'string', 'max:120'],
+            'to_address.street1' => ['required', 'string', 'max:160'],
+            'to_address.street2' => ['nullable', 'string', 'max:160'],
+            'to_address.city' => ['required', 'string', 'max:120'],
+            'to_address.state' => ['required', 'string', 'max:60'],
+            'to_address.zip' => ['required', 'string', 'max:30'],
+            'to_address.country' => ['nullable', 'string', 'max:10'],
+            'to_address.phone' => ['nullable', 'string', 'max:40'],
+            'to_address.email' => ['nullable', 'email', 'max:190'],
+            'parcel' => ['required', 'array'],
+            'parcel.length' => ['required', 'numeric', 'min:0.1', 'max:120'],
+            'parcel.width' => ['required', 'numeric', 'min:0.1', 'max:120'],
+            'parcel.height' => ['required', 'numeric', 'min:0.1', 'max:120'],
+            'parcel.weight' => ['required', 'numeric', 'min:0.1', 'max:2400'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $storeId = $context->store()->id;
+        $setting = $this->settingForStore($storeId);
+        $apiKey = $setting->activeApiKey();
+        if (! $apiKey) {
+            return response()->json(['message' => 'Configura primero tu API Key de EasyPost en Configuración de Envíos.'], 422);
+        }
+
+        if (! empty($data['order_id'])) {
+            SalesOrder::where('store_id', $storeId)->findOrFail($data['order_id']);
+        }
+        if (! empty($data['customer_id'])) {
+            Customer::where('store_id', $storeId)->findOrFail($data['customer_id']);
+        }
+
+        $fromAddress = $setting->default_from_address ?: $this->defaultFromAddress();
+        $toAddress = [
+            ...$data['to_address'],
+            'country' => $data['to_address']['country'] ?: 'US',
+        ];
+
+        try {
+            $ep = $client->createShipment($apiKey, $fromAddress, $toAddress, $data['parcel'], [
+                'label_format' => $setting->label_format ?: 'PDF',
+                'label_size' => $setting->label_size ?: '4x6',
+            ]);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        $rates = collect($ep['rates'] ?? [])
+            ->map(fn ($r) => [
+                'id' => (string) ($r['id'] ?? ''),
+                'carrier' => (string) ($r['carrier'] ?? ''),
+                'service' => (string) ($r['service'] ?? ''),
+                'rate' => (string) ($r['rate'] ?? '0'),
+                'currency' => (string) ($r['currency'] ?? 'USD'),
+                'delivery_days' => $r['delivery_days'] ?? $r['est_delivery_days'] ?? null,
+                'delivery_date' => $r['delivery_date'] ?? null,
+            ])
+            ->filter(fn ($r) => $r['id'] !== '')
+            ->sortBy(fn ($r) => (float) $r['rate'])
+            ->values()
+            ->all();
+
+        $shipment = Shipment::create([
+            'store_id' => $storeId,
+            'order_id' => $data['order_id'] ?? null,
+            'customer_id' => $data['customer_id'] ?? null,
+            'created_by_user_id' => $request->user()->id,
+            'provider' => 'easypost',
+            'mode' => $setting->mode,
+            'status' => 'quoted',
+            'easypost_shipment_id' => $ep['id'] ?? null,
+            'label_format' => $setting->label_format ?: 'PDF',
+            'from_address' => $fromAddress,
+            'to_address' => $toAddress,
+            'parcel' => $data['parcel'],
+            'rates_snapshot' => $rates,
+            'notes' => $data['notes'] ?? null,
+        ]);
+
+        return response()->json([
+            'data' => [
+                'shipment' => $shipment,
+                'rates' => $rates,
+                'messages' => $ep['messages'] ?? [],
+            ],
+        ], 201);
+    }
+
+    public function buy(Request $request, StoreContext $context, EasyPostClient $client, AuditTrailService $audit)
+    {
+        $data = $request->validate([
+            'rate_id' => ['required', 'string', 'max:100'],
+        ]);
+
+        $storeId = $context->store()->id;
+        $shipment = Shipment::where('store_id', $storeId)->findOrFail($request->route('shipment'));
+        if ($shipment->status === 'purchased') {
+            return response()->json(['data' => $shipment]);
+        }
+        if ($shipment->status !== 'quoted' || ! $shipment->easypost_shipment_id) {
+            return response()->json(['message' => 'Esta cotización ya no está disponible para compra.'], 409);
+        }
+
+        $setting = $this->settingForStore($storeId);
+        $apiKey = $shipment->mode === 'production'
+            ? ($setting->production_api_key_encrypted ? Crypt::decryptString($setting->production_api_key_encrypted) : null)
+            : ($setting->test_api_key_encrypted ? Crypt::decryptString($setting->test_api_key_encrypted) : null);
+
+        if (! $apiKey) {
+            return response()->json(['message' => 'Falta la API Key del modo con que se cotizó este envío.'], 422);
+        }
+
+        try {
+            $bought = $client->buyShipment($apiKey, $shipment->easypost_shipment_id, $data['rate_id'], $shipment->label_format ?: 'PDF');
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        $selectedRate = $bought['selected_rate'] ?? [];
+        $label = $bought['postage_label'] ?? [];
+        $tracker = $bought['tracker'] ?? [];
+        $labelUrl = match (strtoupper($shipment->label_format ?: 'PDF')) {
+            'ZPL' => $label['label_zpl_url'] ?? $label['label_url'] ?? null,
+            'PNG' => $label['label_url'] ?? $label['label_pdf_url'] ?? null,
+            default => $label['label_pdf_url'] ?? $label['label_url'] ?? null,
+        };
+
+        DB::transaction(function () use ($shipment, $data, $bought, $selectedRate, $tracker, $labelUrl, $audit, $request) {
+            $shipment->fill([
+                'status' => 'purchased',
+                'rate_id' => $data['rate_id'],
+                'carrier' => $selectedRate['carrier'] ?? $shipment->carrier,
+                'service' => $selectedRate['service'] ?? $shipment->service,
+                'rate_amount' => isset($selectedRate['rate']) ? (string) $selectedRate['rate'] : null,
+                'currency' => $selectedRate['currency'] ?? 'USD',
+                'tracking_code' => $bought['tracking_code'] ?? ($tracker['tracking_code'] ?? null),
+                'easypost_tracker_id' => $tracker['id'] ?? null,
+                'tracking_status' => $tracker['status'] ?? 'pre_transit',
+                'tracker_public_url' => $tracker['public_url'] ?? null,
+                'label_url' => $labelUrl,
+                'purchased_at' => now(),
+            ]);
+            $shipment->save();
+
+            if ($shipment->order_id && $shipment->mode === 'production') {
+                SalesOrder::where('store_id', $shipment->store_id)
+                    ->whereKey($shipment->order_id)
+                    ->whereNull('shipped_at')
+                    ->update(['shipped_at' => now()]);
+            }
+
+            $audit->record('shipping.label.purchased', $shipment, after: [
+                'mode' => $shipment->mode,
+                'carrier' => $shipment->carrier,
+                'service' => $shipment->service,
+                'rate_amount' => $shipment->rate_amount,
+                'tracking_code' => $shipment->tracking_code,
+            ], actor: $request->user());
+        });
+
+        return response()->json(['data' => $shipment->fresh(['customer:id,full_name,phone', 'order:id,basket_number,grand_total,currency'])]);
+    }
+
+    public function refund(Request $request, StoreContext $context, EasyPostClient $client, AuditTrailService $audit)
+    {
+        $storeId = $context->store()->id;
+        $shipment = Shipment::where('store_id', $storeId)->findOrFail($request->route('shipment'));
+        if ($shipment->status !== 'purchased' || ! $shipment->easypost_shipment_id) {
+            return response()->json(['message' => 'Solo se pueden reembolsar etiquetas compradas.'], 409);
+        }
+
+        $setting = $this->settingForStore($storeId);
+        $apiKey = $shipment->mode === 'production'
+            ? ($setting->production_api_key_encrypted ? Crypt::decryptString($setting->production_api_key_encrypted) : null)
+            : ($setting->test_api_key_encrypted ? Crypt::decryptString($setting->test_api_key_encrypted) : null);
+
+        if (! $apiKey) {
+            return response()->json(['message' => 'Falta la API Key para reembolsar este envío.'], 422);
+        }
+
+        try {
+            $res = $client->refundShipment($apiKey, $shipment->easypost_shipment_id);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        $shipment->refund_status = $res['refund_status'] ?? 'submitted';
+        $shipment->status = 'voided';
+        $shipment->voided_at = now();
+        $shipment->save();
+
+        $audit->record('shipping.label.refunded', $shipment, after: [
+            'refund_status' => $shipment->refund_status,
+            'tracking_code' => $shipment->tracking_code,
+        ], actor: $request->user());
+
+        return response()->json(['data' => $shipment->fresh(['customer:id,full_name,phone', 'order:id,basket_number,grand_total,currency'])]);
+    }
+
+    public function refreshTracking(StoreContext $context, EasyPostClient $client, Request $request)
+    {
+        $storeId = $context->store()->id;
+        $shipment = Shipment::where('store_id', $storeId)->findOrFail($request->route('shipment'));
+        if (! $shipment->easypost_tracker_id) {
+            return response()->json(['message' => 'Este envío todavía no tiene un rastreador de EasyPost.'], 409);
+        }
+
+        $setting = $this->settingForStore($storeId);
+        $apiKey = $shipment->mode === 'production'
+            ? ($setting->production_api_key_encrypted ? Crypt::decryptString($setting->production_api_key_encrypted) : null)
+            : ($setting->test_api_key_encrypted ? Crypt::decryptString($setting->test_api_key_encrypted) : null);
+
+        if (! $apiKey) {
+            return response()->json(['message' => 'Falta la API Key de EasyPost.'], 422);
+        }
+
+        try {
+            $tracker = $client->getTracker($apiKey, $shipment->easypost_tracker_id);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        $shipment->tracking_status = $tracker['status'] ?? $shipment->tracking_status;
+        if (! empty($tracker['public_url'])) {
+            $shipment->tracker_public_url = $tracker['public_url'];
+        }
+        $shipment->save();
+
+        return response()->json(['data' => $shipment->fresh(['customer:id,full_name,phone', 'order:id,basket_number,grand_total,currency'])]);
+    }
+}

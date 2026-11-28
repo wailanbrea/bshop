@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\CatalogImageController;
+use App\Http\Controllers\EasyPostWebhookController;
 use App\Http\Controllers\PublicCatalogController;
 use App\Http\Controllers\SharedOrderController;
 use App\Http\Controllers\WhatsAppWebhookController;
@@ -13,6 +14,7 @@ Route::get('/s/order/{token}', [SharedOrderController::class, 'show'])->middlewa
 Route::view('/s/{token}', 'app')->where('token', '[a-f0-9]{64}')->middleware(ProtectPublicOrder::class);
 Route::get('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'verify']);
 Route::post('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'receive']);
+Route::post('/webhooks/easypost', [EasyPostWebhookController::class, 'receive']);
 Route::get('/media/catalog/{asset}/{rendition}/{hash}.webp', CatalogImageController::class)->withoutMiddleware('web')->whereNumber('asset')->where('rendition', 'thumb|card|detail')->where('hash', '[a-f0-9]{64}');
 
 Route::view('/reset-password/{token}', 'app')->name('password.reset');

@@ -27,6 +27,7 @@ use App\Http\Controllers\Api\V1\ReturnSettlementController;
 use App\Http\Controllers\Api\V1\SalesControlController;
 use App\Http\Controllers\Api\V1\SalesController;
 use App\Http\Controllers\Api\V1\SalesReturnReceiptController;
+use App\Http\Controllers\Api\V1\ShippingController;
 use App\Http\Controllers\Api\V1\StoreController;
 use App\Http\Controllers\Api\V1\WarehouseController;
 use App\Http\Controllers\Api\V1\WeeklyAccountController;
@@ -166,6 +167,18 @@ Route::middleware(['auth:sanctum', 'active', 'auth.session'])->group(function ()
             Route::post('order-request-links/{link}/revoke', [OrderRequestLinkController::class, 'revoke'])->whereNumber('link')->middleware('can:sales.create');
             Route::get('receivables', [ReceivablesController::class, 'index'])->middleware(['can:sales.view', 'can:customers.view']);
             Route::get('receivables/export', [ReceivablesController::class, 'export'])->middleware(['can:sales.view', 'can:customers.view', 'throttle:10,1']);
+            Route::prefix('shipping')->group(function () {
+                Route::get('settings', [ShippingController::class, 'showSettings'])->middleware('can:sales.view');
+                Route::patch('settings', [ShippingController::class, 'updateSettings'])->middleware('can:business.manage');
+                Route::post('test-connection', [ShippingController::class, 'testConnection'])->middleware('can:business.manage');
+                Route::get('pending-orders', [ShippingController::class, 'pendingOrders'])->middleware('can:sales.view');
+                Route::get('shipments', [ShippingController::class, 'indexShipments'])->middleware('can:sales.view');
+                Route::post('verify-address', [ShippingController::class, 'verifyAddress'])->middleware('can:sales.create');
+                Route::post('quote', [ShippingController::class, 'quote'])->middleware('can:sales.create');
+                Route::post('shipments/{shipment}/buy', [ShippingController::class, 'buy'])->whereNumber('shipment')->middleware('can:sales.create');
+                Route::post('shipments/{shipment}/refund', [ShippingController::class, 'refund'])->whereNumber('shipment')->middleware('can:sales.create');
+                Route::post('shipments/{shipment}/refresh-tracking', [ShippingController::class, 'refreshTracking'])->whereNumber('shipment')->middleware('can:sales.view');
+            });
             Route::post('invoices/{invoice}/whatsapp', [WhatsAppInvoiceController::class, 'send'])->whereNumber('invoice')->middleware(['can:invoices.view', 'can:sales.create', 'throttle:10,1']);
             Route::get('whatsapp/automations', [WhatsAppAutomationController::class, 'show'])->middleware('can:sales.view');
             Route::patch('whatsapp/automations', [WhatsAppAutomationController::class, 'update'])->middleware('can:business.manage');
