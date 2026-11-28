@@ -779,6 +779,7 @@ onMounted(async () => {
                 <select v-model="historyCarrier">
                     <option value="">Todos los carriers</option>
                     <option value="USPS">USPS</option>
+                    <option value="UPS">UPS</option>
                     <option value="FedEx">FedEx</option>
                     <option value="DHL">DHL</option>
                     <option value="CanadaPost">Canada Post</option>
