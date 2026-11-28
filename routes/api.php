@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\V1\CatalogController;
 use App\Http\Controllers\Api\V1\CatalogImportController;
 use App\Http\Controllers\Api\V1\CatalogLookupController;
 use App\Http\Controllers\Api\V1\CreditApplicationController;
+use App\Http\Controllers\Api\V1\CustomerAddressLinkController;
 use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\EmployeeController;
 use App\Http\Controllers\Api\V1\FinancialDocumentController;
@@ -46,6 +47,10 @@ Route::prefix('order-requests/{token}')->where(['token' => '[a-f0-9]{64}'])->mid
     Route::get('/catalog', [OrderRequestLinkController::class, 'catalog']);
     Route::post('/quote', [OrderRequestLinkController::class, 'quote']);
     Route::post('/confirm', [OrderRequestLinkController::class, 'confirm'])->middleware('throttle:public-order-confirm');
+});
+Route::prefix('address-requests/{token}')->where(['token' => '[a-f0-9]{64}'])->middleware('throttle:30,1')->group(function () {
+    Route::get('/', [CustomerAddressLinkController::class, 'show']);
+    Route::post('/', [CustomerAddressLinkController::class, 'submit']);
 });
 Route::post('login', [AuthController::class, 'login'])->middleware('throttle:login');
 Route::post('forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:recovery');
@@ -166,6 +171,7 @@ Route::middleware(['auth:sanctum', 'active', 'auth.session'])->group(function ()
             Route::post('order-request-links', [OrderRequestLinkController::class, 'create'])->middleware(['can:sales.create', 'throttle:order-view-manage']);
             Route::post('order-request-links/{link}/revoke', [OrderRequestLinkController::class, 'revoke'])->whereNumber('link')->middleware('can:sales.create');
             Route::get('receivables', [ReceivablesController::class, 'index'])->middleware(['can:sales.view', 'can:customers.view']);
+            Route::post('customers/{customer}/address-link', [CustomerAddressLinkController::class, 'create'])->whereNumber('customer')->middleware(['can:customers.view', 'can:sales.view', 'throttle:30,1']);
             Route::get('receivables/export', [ReceivablesController::class, 'export'])->middleware(['can:sales.view', 'can:customers.view', 'throttle:10,1']);
             Route::prefix('shipping')->group(function () {
                 Route::get('settings', [ShippingController::class, 'showSettings'])->middleware('can:sales.view');

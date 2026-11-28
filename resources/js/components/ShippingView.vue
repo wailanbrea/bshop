@@ -127,6 +127,7 @@ const props = defineProps<{
     permissions: string[];
 }>();
 
+const storeRoot = computed(() => (props.store ? `/business/stores/${props.store.id}` : ''));
 const root = computed(() => (props.store ? `/business/stores/${props.store.id}/shipping` : ''));
 const canManageSettings = computed(() => props.permissions.includes('business.manage'));
 const canCreate = computed(() => props.permissions.includes('sales.create'));
@@ -168,6 +169,12 @@ const orderCounts = ref({ without_label: 0, with_label: 0, shipped: 0, all: 0 })
 const orderSearch = ref('');
 const selectedOrderId = ref<number | null>(null);
 const selectedCustomerId = ref<number | null>(null);
+const customerQuery = ref('');
+const customerResults = ref<any[]>([]);
+const searchingCustomers = ref(false);
+let customerSearchTimer: ReturnType<typeof setTimeout> | undefined;
+const addressLinkResult = ref<{ url: string; whatsapp_url: string; customer_name: string } | null>(null);
+const generatingAddressLink = ref(false);
 const toAddress = ref<ShippingAddressForm>({
     name: '',
     street1: '',
@@ -295,9 +302,101 @@ function loadKeylaPresets() {
     notice.value = 'Paquetes frecuentes de KeylaShop cargados. Pulsa «Guardar configuración» para aplicarlos.';
 }
 
+function applyCustomerToAddress(customer: any) {
+    const s = customer?.shipping_address || {};
+    const fallbackLine1 = s.line1 || s.street1 || customer?.address || '';
+    toAddress.value = {
+        name: customer?.full_name || s.name || '',
+        street1: fallbackLine1,
+        street2: s.line2 || s.street2 || '',
+        city: s.city || '',
+        state: s.state || '',
+        zip: s.postal_code || s.zip || '',
+        country: s.country || 'US',
+        phone: customer?.phone || s.phone || '',
+        email: customer?.email || s.email || '',
+    };
+}
+
+async function searchCustomersForShipping() {
+    if (!storeRoot.value) return;
+    const q = customerQuery.value.trim();
+    if (q.length < 2) {
+        customerResults.value = [];
+        return;
+    }
+    searchingCustomers.value = true;
+    try {
+        const res = await api.get(`${storeRoot.value}/customers`, { params: { q, status: 'active' } });
+        customerResults.value = Array.isArray(res.data?.data) ? res.data.data.slice(0, 8) : [];
+    } catch {
+        customerResults.value = [];
+    } finally {
+        searchingCustomers.value = false;
+    }
+}
+
+function onCustomerQueryInput() {
+    clearTimeout(customerSearchTimer);
+    customerSearchTimer = setTimeout(searchCustomersForShipping, 220);
+}
+
+function pickCustomerForShipping(customer: any) {
+    selectedCustomerId.value = customer.id;
+    customerQuery.value = customer.full_name || '';
+    customerResults.value = [];
+    addressVerified.value = null;
+    addressWarnings.value = [];
+    addressLinkResult.value = null;
+    applyCustomerToAddress(customer);
+    notice.value = toAddress.value.street1
+        ? `Datos de ${customer.full_name} autocompletados.`
+        : `Cliente ${customer.full_name} seleccionado (sin dirección guardada; puedes escribirla o pedirla por WhatsApp).`;
+}
+
+async function reloadSelectedCustomer() {
+    if (!storeRoot.value || !selectedCustomerId.value) return;
+    busy.value = true;
+    error.value = '';
+    try {
+        const fresh = (await api.get(`${storeRoot.value}/customers/${selectedCustomerId.value}`)).data.data;
+        applyCustomerToAddress(fresh);
+        notice.value = `Datos actualizados de ${fresh.full_name}.`;
+        await loadPendingOrders();
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        busy.value = false;
+    }
+}
+
+async function requestAddressByWhatsApp() {
+    if (!storeRoot.value || !selectedCustomerId.value || generatingAddressLink.value) return;
+    generatingAddressLink.value = true;
+    error.value = '';
+    notice.value = '';
+    try {
+        const res = (await api.post(`${storeRoot.value}/customers/${selectedCustomerId.value}/address-link`)).data.data;
+        addressLinkResult.value = {
+            url: res.url,
+            whatsapp_url: res.whatsapp_url,
+            customer_name: res.customer_name,
+        };
+        window.open(res.whatsapp_url, '_blank', 'noopener,noreferrer');
+        notice.value = `Enlace generado para ${res.customer_name}. Cuando guarde su dirección, pulsa «Recargar dirección del cliente».`;
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        generatingAddressLink.value = false;
+    }
+}
+
 function selectPendingOrder(order: PendingOrder) {
     selectedOrderId.value = order.id;
     selectedCustomerId.value = order.customer?.id ?? null;
+    customerQuery.value = order.customer?.full_name || '';
+    customerResults.value = [];
+    addressLinkResult.value = null;
     addressVerified.value = null;
     addressWarnings.value = [];
     quotedShipment.value = null;
@@ -327,19 +426,19 @@ function selectPendingOrder(order: PendingOrder) {
         : null;
     error.value = '';
     notice.value = '';
-    if (order.customer?.shipping_address) {
-        toAddress.value = { ...order.customer.shipping_address };
+    if (order.customer) {
+        applyCustomerToAddress(order.customer);
     } else {
         toAddress.value = {
-            name: order.customer?.full_name || '',
+            name: '',
             street1: '',
             street2: '',
             city: '',
             state: '',
             zip: '',
             country: 'US',
-            phone: order.customer?.phone || '',
-            email: order.customer?.email || '',
+            phone: '',
+            email: '',
         };
     }
 }
@@ -762,11 +861,56 @@ onMounted(async () => {
                     </div>
                 </article>
 
+                <div class="ship-customer-picker">
+                    <label>
+                        Seleccionar cliente (autocompleta su dirección)
+                        <input
+                            v-model="customerQuery"
+                            type="search"
+                            placeholder="Escribe nombre o teléfono del cliente…"
+                            autocomplete="off"
+                            @input="onCustomerQueryInput"
+                        />
+                    </label>
+                    <p v-if="searchingCustomers" class="muted ship-empty">Buscando clientes…</p>
+                    <div v-else-if="customerResults.length" class="ship-customer-results">
+                        <button
+                            v-for="c in customerResults"
+                            :key="c.id"
+                            type="button"
+                            class="ship-customer-option"
+                            @click="pickCustomerForShipping(c)"
+                        >
+                            <strong>{{ c.full_name }}</strong>
+                            <small class="muted">{{ c.phone || 'Sin teléfono' }} · {{ c.shipping_address?.line1 || c.address || 'Sin dirección' }}</small>
+                        </button>
+                    </div>
+                </div>
+
                 <div class="ship-col-head">
                     <h3>{{ selectedOrderId ? `Destino del pedido #${pendingOrders.find(o => o.id === selectedOrderId)?.number || selectedOrderId}` : 'Dirección de destino' }}</h3>
-                    <button v-if="canCreate" type="button" class="button secondary" :disabled="busy || !settings?.active_key_configured || !toAddress.street1" @click="verifyRecipientAddress">
-                        Verificar dirección
-                    </button>
+                    <div class="ship-actions-row">
+                        <button
+                            v-if="selectedCustomerId"
+                            type="button"
+                            class="button secondary"
+                            :disabled="generatingAddressLink"
+                            @click="requestAddressByWhatsApp"
+                        >
+                            {{ generatingAddressLink ? 'Generando…' : 'Pedir dirección por WhatsApp' }}
+                        </button>
+                        <button v-if="canCreate" type="button" class="button secondary" :disabled="busy || !settings?.active_key_configured || !toAddress.street1" @click="verifyRecipientAddress">
+                            Verificar dirección
+                        </button>
+                    </div>
+                </div>
+                <div v-if="addressLinkResult" class="ship-addr-link-box">
+                    <strong>Enlace de dirección listo para {{ addressLinkResult.customer_name }}</strong>
+                    <div class="ship-actions-row">
+                        <a :href="addressLinkResult.whatsapp_url" target="_blank" rel="noopener noreferrer" class="button primary">Abrir WhatsApp</a>
+                        <button type="button" class="button secondary" @click="copyText(addressLinkResult.url, 'Enlace de dirección')">Copiar enlace</button>
+                        <button type="button" class="button secondary" :disabled="busy" @click="reloadSelectedCustomer">Recargar dirección del cliente</button>
+                    </div>
                 </div>
                 <p v-if="addressVerified === true" class="notice success">Dirección verificada por EasyPost.</p>
                 <p v-else-if="addressVerified === false" class="notice error">Observaciones: {{ addressWarnings.join(' · ') || 'Verifica calle y código postal.' }}</p>
@@ -1047,6 +1191,12 @@ onMounted(async () => {
 .ship-actions-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ship-purchased-box { display: grid; gap: 10px; padding: 14px; border-radius: 14px; background: #eef9f3; border: 1px solid #bfe6d2; }
 .ship-purchased-box p { margin: 0; }
+.ship-customer-picker { display: grid; gap: 6px; padding: 12px; border-radius: 12px; background: #faf8ff; border: 1px solid #e6dff6; }
+.ship-customer-picker label { display: grid; gap: 5px; margin: 0; font-size: 13px; color: #4d4264; }
+.ship-customer-results { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; }
+.ship-customer-option { display: grid; gap: 2px; text-align: left; padding: 8px 10px; border-radius: 10px; border: 1px solid #e3dcf4; background: #fff; cursor: pointer; font: inherit; }
+.ship-customer-option:hover { border-color: #6b46d9; background: #f4f0ff; }
+.ship-addr-link-box { display: grid; gap: 8px; padding: 12px 14px; border-radius: 12px; background: #f4f0ff; border: 1px solid #d7c7fb; }
 .ship-rates { display: grid; gap: 10px; padding-top: 8px; border-top: 1px solid #ece7f5; }
 .ship-rate-list { display: grid; gap: 8px; }
 .ship-rate-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-radius: 12px; border: 1px solid #e4def2; background: #fcfbff; }

@@ -22,6 +22,21 @@ const journal = `bshop:pending-customer-management:${props.actorId}:${props.root
 const formId = `${useId()}-customer-edit`;
 const modal = ref<'update'|'status'|null>(null); const target = ref<SalesCustomer|null>(null);
 const busy = ref(false); const pending = ref<Operation|null>(null); const error = ref(''); const notice = ref('');
+const askingAddress = ref(false);
+async function requestAddressLink() {
+    if (!props.customer || askingAddress.value) return;
+    askingAddress.value = true; error.value = ''; notice.value = '';
+    try {
+        const res = (await api.post(`${props.root}/customers/${props.customer.id}/address-link`)).data.data;
+        window.open(res.whatsapp_url, '_blank', 'noopener,noreferrer');
+        try { await navigator.clipboard.writeText(res.url); } catch { /* clipboard optional */ }
+        notice.value = 'Enlace de dirección abierto en WhatsApp y copiado. Al enviarlo, el cliente actualiza su dirección automáticamente.';
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        askingAddress.value = false;
+    }
+}
 const opener = ref<HTMLElement|null>(null); const errorNotice = ref<HTMLElement|null>(null);
 const form = ref({full_name:'',phone:'',email:'',address:'',notes:'',allow_reservation_without_deposit:false});
 const status = computed(() => target.value?.status === 'archived' ? 'active' : 'archived');
@@ -135,7 +150,12 @@ onMounted(() => {
                 <button v-if="manage" type="button" class="button primary profile-edit" :disabled="!canChange" @click="open('update',$event)"><AppIcon name="edit" :size="18" />Editar cliente</button>
             </header>
             <div class="profile-body">
-                <OrderRequestLinkManager v-if="canRequestOrder" :key="`${root}:${customer.id}`" :root="root" :customer-id="customer.id" :customer-active="customer.status!=='archived'" :currency="currency || 'USD'" />
+                <div v-if="canRequestOrder" class="profile-quick-links">
+                    <OrderRequestLinkManager :key="`${root}:${customer.id}`" :root="root" :customer-id="customer.id" :customer-active="customer.status!=='archived'" :currency="currency || 'USD'" />
+                    <button type="button" class="button secondary" :disabled="askingAddress" @click="requestAddressLink">
+                        {{ askingAddress ? 'Generando…' : 'Pedir dirección por WhatsApp' }}
+                    </button>
+                </div>
                 <section v-if="canSummary" class="customer-summary profile-activity" aria-label="Actividad del cliente" :aria-busy="!summary">
                     <div class="profile-section-heading"><h4>Resumen comercial</h4><span>{{ storeName || 'Esta sucursal' }}</span></div>
                     <div class="profile-metrics">
@@ -323,4 +343,5 @@ onMounted(() => {
     .profile-order { flex-wrap:wrap; }
     .order-total { flex-basis:calc(100% - 64px); margin-left:52px; text-align:left; }
 }
+.profile-quick-links { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 </style>
