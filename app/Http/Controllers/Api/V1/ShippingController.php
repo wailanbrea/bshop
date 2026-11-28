@@ -36,9 +36,14 @@ class ShippingController extends Controller
     private function defaultPresets(): array
     {
         return [
-            ['id' => 'default-box', 'name' => 'Paquete estándar (6.5×10.5×1.5 in)', 'length' => 6.5, 'width' => 10.5, 'height' => 1.5, 'weight_oz' => 8],
-            ['id' => 'poly-small', 'name' => 'Sobre Poly pequeño (10×13×1 in)', 'length' => 10, 'width' => 13, 'height' => 1, 'weight_oz' => 6],
-            ['id' => 'box-medium', 'name' => 'Caja mediana (12×10×4 in)', 'length' => 12, 'width' => 10, 'height' => 4, 'weight_oz' => 24],
+            ['id' => 'poly-9x9-2lb', 'name' => 'Poly Bag 9×9 (2 lb)', 'length' => 9, 'width' => 9, 'height' => 1, 'weight_oz' => 32],
+            ['id' => 'poly-9x8-2lb', 'name' => 'Poly Bag 9×8 (2 lb)', 'length' => 9, 'width' => 8, 'height' => 1, 'weight_oz' => 32],
+            ['id' => 'poly-9x8-1lb', 'name' => 'Poly Bag 9×8 (1 lb)', 'length' => 9, 'width' => 8, 'height' => 1, 'weight_oz' => 16],
+            ['id' => 'poly-8x8-1lb', 'name' => 'Poly Bag 8×8 (1 lb)', 'length' => 8, 'width' => 8, 'height' => 1, 'weight_oz' => 16],
+            ['id' => 'poly-7x7-1lb', 'name' => 'Poly Bag 7×7 (1 lb)', 'length' => 7, 'width' => 7, 'height' => 1, 'weight_oz' => 16],
+            ['id' => 'poly-9x9-3lb', 'name' => 'Poly Bag 9×9 (3 lb)', 'length' => 9, 'width' => 9, 'height' => 1, 'weight_oz' => 48],
+            ['id' => 'default-box', 'name' => 'Caja estándar (6.5×10.5×1.5)', 'length' => 6.5, 'width' => 10.5, 'height' => 1.5, 'weight_oz' => 16],
+            ['id' => 'box-medium', 'name' => 'Caja mediana (12×10×4)', 'length' => 12, 'width' => 10, 'height' => 4, 'weight_oz' => 32],
         ];
     }
 

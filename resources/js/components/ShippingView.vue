@@ -182,7 +182,13 @@ const toAddress = ref<ShippingAddressForm>({
 const addressVerified = ref<boolean | null>(null);
 const addressWarnings = ref<string[]>([]);
 const selectedPresetId = ref('');
-const parcel = ref({ length: 6.5, width: 10.5, height: 1.5, weight: 8 });
+const parcel = ref({ length: 9, width: 9, height: 1, weight_lb: 2, weight_oz_extra: 0 });
+const totalParcelOz = computed(() => {
+    const lb = Number(parcel.value.weight_lb) || 0;
+    const oz = Number(parcel.value.weight_oz_extra) || 0;
+    return Math.max(0.1, Number((lb * 16 + oz).toFixed(2)));
+});
+const editablePresets = ref<(PackagePreset & { weight_lb: number })[]>([]);
 const quotedShipment = ref<ShipmentRecord | null>(null);
 const quotedRates = ref<RateOption[]>([]);
 const purchasedShipment = ref<ShipmentRecord | null>(null);
@@ -233,17 +239,60 @@ const trackingLabels: Record<string, string> = {
     error: 'Error',
 };
 
+function formatWeightLb(weightOz: number): string {
+    const lb = Number((weightOz / 16).toFixed(2));
+    return `${lb} lb`;
+}
+
 function applyPreset(presetId: string) {
     selectedPresetId.value = presetId;
     const found = settings.value?.package_presets.find(p => p.id === presetId);
     if (found) {
+        const totalOz = Number(found.weight_oz) || 16;
+        const wholeLb = Math.floor(totalOz / 16);
+        const remOz = Number((totalOz - wholeLb * 16).toFixed(2));
         parcel.value = {
             length: Number(found.length),
             width: Number(found.width),
             height: Number(found.height),
-            weight: Number(found.weight_oz),
+            weight_lb: wholeLb > 0 || remOz === 0 ? wholeLb : 0,
+            weight_oz_extra: remOz,
         };
     }
+}
+
+function addEditablePreset() {
+    editablePresets.value.push({
+        id: `pkg-${Date.now()}`,
+        name: 'Nuevo paquete',
+        length: 9,
+        width: 9,
+        height: 1,
+        weight_oz: 16,
+        weight_lb: 1,
+    });
+}
+
+function removeEditablePreset(index: number) {
+    editablePresets.value.splice(index, 1);
+}
+
+function loadKeylaPresets() {
+    const keylaDefaults: PackagePreset[] = [
+        { id: 'poly-9x9-2lb', name: 'Poly Bag 9×9 (2 lb)', length: 9, width: 9, height: 1, weight_oz: 32 },
+        { id: 'poly-9x8-2lb', name: 'Poly Bag 9×8 (2 lb)', length: 9, width: 8, height: 1, weight_oz: 32 },
+        { id: 'poly-9x8-1lb', name: 'Poly Bag 9×8 (1 lb)', length: 9, width: 8, height: 1, weight_oz: 16 },
+        { id: 'poly-8x8-1lb', name: 'Poly Bag 8×8 (1 lb)', length: 8, width: 8, height: 1, weight_oz: 16 },
+        { id: 'poly-7x7-1lb', name: 'Poly Bag 7×7 (1 lb)', length: 7, width: 7, height: 1, weight_oz: 16 },
+        { id: 'poly-9x9-3lb', name: 'Poly Bag 9×9 (3 lb)', length: 9, width: 9, height: 1, weight_oz: 48 },
+        { id: 'default-box', name: 'Caja estándar (6.5×10.5×1.5)', length: 6.5, width: 10.5, height: 1.5, weight_oz: 16 },
+        { id: 'box-medium', name: 'Caja mediana (12×10×4)', length: 12, width: 10, height: 4, weight_oz: 32 },
+    ];
+    editablePresets.value = keylaDefaults.map(p => ({
+        ...p,
+        weight_lb: Number((p.weight_oz / 16).toFixed(2)),
+    }));
+    notice.value = 'Paquetes frecuentes de KeylaShop cargados. Pulsa «Guardar configuración» para aplicarlos.';
 }
 
 function selectPendingOrder(order: PendingOrder) {
@@ -341,6 +390,10 @@ async function loadSettings(autoSwitchTab = false) {
                 email: res.default_from_address?.email || '',
             },
         };
+        editablePresets.value = (res.package_presets || []).map(p => ({
+            ...p,
+            weight_lb: Number(((Number(p.weight_oz) || 16) / 16).toFixed(2)),
+        }));
         if (res.package_presets?.length && !selectedPresetId.value) {
             applyPreset(res.package_presets[0].id);
         }
@@ -408,10 +461,26 @@ async function saveSettings() {
             label_format: settingsForm.value.label_format,
             label_size: settingsForm.value.label_size,
             default_from_address: settingsForm.value.default_from_address,
-            package_presets: settings.value?.package_presets || [],
+            package_presets: editablePresets.value
+                .filter(p => p.name.trim() !== '')
+                .map(p => ({
+                    id: p.id || `pkg-${Date.now()}`,
+                    name: p.name.trim(),
+                    length: Math.max(0.1, Number(p.length) || 1),
+                    width: Math.max(0.1, Number(p.width) || 1),
+                    height: Math.max(0.1, Number(p.height) || 1),
+                    weight_oz: Math.max(0.1, Number(((Number(p.weight_lb) || 1) * 16).toFixed(2))),
+                })),
         };
         const res = (await api.patch(`${root.value}/settings`, payload)).data.data as ShippingSettingsData;
         settings.value = res;
+        editablePresets.value = (res.package_presets || []).map(p => ({
+            ...p,
+            weight_lb: Number(((Number(p.weight_oz) || 16) / 16).toFixed(2)),
+        }));
+        if (res.package_presets?.length) {
+            applyPreset(res.package_presets[0].id);
+        }
         settingsForm.value.test_api_key = '';
         settingsForm.value.production_api_key = '';
         settingsForm.value.webhook_secret = '';
@@ -476,7 +545,12 @@ async function quoteRates() {
             order_id: selectedOrderId.value,
             customer_id: selectedCustomerId.value,
             to_address: toAddress.value,
-            parcel: parcel.value,
+            parcel: {
+                length: parcel.value.length,
+                width: parcel.value.width,
+                height: parcel.value.height,
+                weight: totalParcelOz.value,
+            },
         })).data.data;
         quotedShipment.value = res.shipment;
         quotedRates.value = Array.isArray(res.rates) ? res.rates : [];
@@ -709,21 +783,23 @@ onMounted(async () => {
                     <label>Correo<input v-model="toAddress.email" type="email" maxlength="190" /></label>
                 </div>
 
-                <h3>Paquete y dimensiones</h3>
-                <div class="ship-grid-4">
-                    <label v-if="settings?.package_presets?.length" class="ship-span-4">
+                <h3>Paquete y peso</h3>
+                <div class="ship-grid-5">
+                    <label v-if="settings?.package_presets?.length" class="ship-span-5">
                         Paquete predefinido
                         <select :value="selectedPresetId" @change="applyPreset(($event.target as HTMLSelectElement).value)">
                             <option v-for="p in settings.package_presets" :key="p.id" :value="p.id">
-                                {{ p.name }} ({{ p.length }}×{{ p.width }}×{{ p.height }} in · {{ p.weight_oz }} oz)
+                                {{ p.name }} ({{ p.length }}×{{ p.width }}×{{ p.height }} in · {{ formatWeightLb(p.weight_oz) }})
                             </option>
                         </select>
                     </label>
                     <label>Largo (in)<input v-model.number="parcel.length" type="number" step="0.1" min="0.1" /></label>
                     <label>Ancho (in)<input v-model.number="parcel.width" type="number" step="0.1" min="0.1" /></label>
                     <label>Alto (in)<input v-model.number="parcel.height" type="number" step="0.1" min="0.1" /></label>
-                    <label>Peso (oz)<input v-model.number="parcel.weight" type="number" step="0.1" min="0.1" /></label>
+                    <label>Peso (lb)<input v-model.number="parcel.weight_lb" type="number" step="0.1" min="0" placeholder="Ej. 1.5" /></label>
+                    <label>Onzas extra (oz)<input v-model.number="parcel.weight_oz_extra" type="number" step="0.1" min="0" placeholder="0" /></label>
                 </div>
+                <p class="muted ship-empty">Peso total enviado a EasyPost: <strong>{{ (totalParcelOz / 16).toFixed(2) }} lb</strong> ({{ totalParcelOz }} oz).</p>
 
                 <div class="ship-actions-row">
                     <button
@@ -898,6 +974,24 @@ onMounted(async () => {
                 <label>Teléfono<input v-model="settingsForm.default_from_address.phone" maxlength="40" /></label>
             </div>
 
+            <div class="ship-col-head">
+                <h3>Paquetes predefinidos</h3>
+                <div class="ship-actions-row">
+                    <button type="button" class="button secondary" @click="loadKeylaPresets">Cargar paquetes frecuentes (Poly Bags)</button>
+                    <button type="button" class="button secondary" @click="addEditablePreset">+ Agregar paquete</button>
+                </div>
+            </div>
+            <div class="ship-presets-list">
+                <div v-for="(preset, idx) in editablePresets" :key="preset.id" class="ship-preset-row">
+                    <label>Nombre<input v-model="preset.name" maxlength="120" /></label>
+                    <label>Largo (in)<input v-model.number="preset.length" type="number" step="0.1" min="0.1" /></label>
+                    <label>Ancho (in)<input v-model.number="preset.width" type="number" step="0.1" min="0.1" /></label>
+                    <label>Alto (in)<input v-model.number="preset.height" type="number" step="0.1" min="0.1" /></label>
+                    <label>Peso (lb)<input v-model.number="preset.weight_lb" type="number" step="0.1" min="0.1" /></label>
+                    <button type="button" class="button secondary ship-preset-del" @click="removeEditablePreset(idx)">Quitar</button>
+                </div>
+            </div>
+
             <div class="ship-actions-row">
                 <button type="button" class="button primary" :disabled="busy" @click="saveSettings">
                     {{ busy ? 'Guardando…' : 'Guardar configuración' }}
@@ -943,9 +1037,13 @@ onMounted(async () => {
 .ship-price { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ship-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .ship-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.ship-grid-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .ship-span-2 { grid-column: 1 / -1; }
-.ship-span-4 { grid-column: 1 / -1; }
-.ship-grid-2 label, .ship-grid-4 label { display: grid; gap: 5px; margin: 0; min-width: 0; font-size: 13px; color: #4d4264; }
+.ship-span-4, .ship-span-5 { grid-column: 1 / -1; }
+.ship-grid-2 label, .ship-grid-4 label, .ship-grid-5 label, .ship-preset-row label { display: grid; gap: 5px; margin: 0; min-width: 0; font-size: 13px; color: #4d4264; }
+.ship-presets-list { display: grid; gap: 10px; }
+.ship-preset-row { display: grid; grid-template-columns: minmax(160px, 1.8fr) repeat(4, minmax(70px, 0.7fr)) auto; gap: 8px; align-items: end; padding: 10px; border-radius: 12px; border: 1px solid #e6e0f2; background: #faf9fd; }
+.ship-preset-del { min-height: 42px; }
 .ship-actions-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ship-purchased-box { display: grid; gap: 10px; padding: 14px; border-radius: 14px; background: #eef9f3; border: 1px solid #bfe6d2; }
 .ship-purchased-box p { margin: 0; }
@@ -970,6 +1068,6 @@ onMounted(async () => {
 .ship-empty { font-size: 13px; }
 @media (max-width: 900px) {
     .ship-workspace { grid-template-columns: minmax(0, 1fr); }
-    .ship-grid-2, .ship-grid-4, .ship-history-filters { grid-template-columns: minmax(0, 1fr); }
+    .ship-grid-2, .ship-grid-4, .ship-grid-5, .ship-preset-row, .ship-history-filters { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
