@@ -245,7 +245,11 @@ class ShippingController extends Controller
         $mode = $request->query('mode');
         $q = trim((string) $request->query('q', ''));
 
-        $query = Shipment::with(['customer:id,full_name,phone', 'order:id,basket_number,grand_total,currency'])
+        $query = Shipment::with([
+            'customer:id,full_name,phone',
+            'order:id,basket_number,grand_total,currency',
+            'events' => fn ($q) => $q->limit(25),
+        ])
             ->where('store_id', $storeId)
             ->orderByDesc('id');
 
@@ -555,6 +559,31 @@ class ShippingController extends Controller
         }
         $shipment->save();
 
-        return response()->json(['data' => $shipment->fresh(['customer:id,full_name,phone', 'order:id,basket_number,grand_total,currency'])]);
+        if (! empty($tracker['tracking_details']) && is_array($tracker['tracking_details'])) {
+            foreach ($tracker['tracking_details'] as $detail) {
+                $dt = (string) ($detail['datetime'] ?? '');
+                $msg = (string) ($detail['message'] ?? '');
+                $st = (string) ($detail['status'] ?? $shipment->tracking_status ?? '');
+                $eventKey = 'tracker_sync_'.$shipment->id.'_'.md5($dt.'|'.$st.'|'.$msg);
+                \App\Models\ShipmentEvent::firstOrCreate(
+                    ['event_id' => $eventKey],
+                    [
+                        'shipment_id' => $shipment->id,
+                        'provider' => 'easypost',
+                        'event_type' => 'tracker.detail',
+                        'tracking_code' => $shipment->tracking_code,
+                        'status' => $st !== '' ? $st : null,
+                        'payload' => ['detail' => $detail],
+                        'received_at' => $dt !== '' ? \Carbon\CarbonImmutable::parse($dt) : now(),
+                    ]
+                );
+            }
+        }
+
+        return response()->json(['data' => $shipment->fresh([
+            'customer:id,full_name,phone',
+            'order:id,basket_number,grand_total,currency',
+            'events' => fn ($q) => $q->limit(25),
+        ])]);
     }
 }

@@ -70,6 +70,16 @@ type RateOption = {
     delivery_date: string | null;
 };
 
+type ShipmentEventItem = {
+    id: number;
+    event_id: string;
+    event_type: string;
+    tracking_code: string | null;
+    status: string | null;
+    payload: Record<string, any> | null;
+    received_at: string | null;
+};
+
 type ShipmentRecord = {
     id: number;
     order_id: number | null;
@@ -91,6 +101,7 @@ type ShipmentRecord = {
     created_at: string | null;
     customer?: { id: number; full_name: string; phone: string | null } | null;
     order?: { id: number; basket_number: string | null; grand_total: string; currency: string } | null;
+    events?: ShipmentEventItem[];
 };
 
 const props = defineProps<{
@@ -159,11 +170,34 @@ const purchasedShipment = ref<ShipmentRecord | null>(null);
 
 // History state
 const shipments = ref<ShipmentRecord[]>([]);
+const expandedShipmentIds = ref<number[]>([]);
 const historyStatus = ref('');
 const historyMode = ref('');
 const historySearch = ref('');
 const historyPage = ref(1);
 const historyLastPage = ref(1);
+
+function toggleEvents(shipmentId: number) {
+    if (expandedShipmentIds.value.includes(shipmentId)) {
+        expandedShipmentIds.value = expandedShipmentIds.value.filter(id => id !== shipmentId);
+    } else {
+        expandedShipmentIds.value = [...expandedShipmentIds.value, shipmentId];
+    }
+}
+
+function eventSummary(ev: ShipmentEventItem): { message: string; location: string } {
+    const detail = ev.payload?.detail || (Array.isArray(ev.payload?.result?.tracking_details) ? ev.payload.result.tracking_details.at(-1) : null);
+    const message = detail?.message || (ev.event_type === 'tracker.created' ? 'Rastreador creado en EasyPost' : ev.event_type === 'tracker.updated' ? 'Actualización de rastreo recibida' : ev.event_type);
+    const loc = detail?.tracking_location;
+    const location = loc ? [loc.city, loc.state, loc.zip].filter(Boolean).join(', ') : '';
+    return { message: String(message), location };
+}
+
+function formatEventDate(iso: string | null): string {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('es');
+}
 
 const trackingLabels: Record<string, string> = {
     unknown: 'Pendiente',
@@ -689,7 +723,25 @@ onMounted(async () => {
                         <button v-if="s.tracking_code" type="button" class="button secondary" @click="copyText(s.tracking_code, 'Tracking')">Copiar tracking</button>
                         <button v-if="s.tracking_code" type="button" class="button secondary" @click="openWhatsAppTracking(s)">WhatsApp</button>
                         <button v-if="s.status === 'purchased'" type="button" class="button secondary" :disabled="busy" @click="refreshTracking(s)">Actualizar estado</button>
+                        <button type="button" class="button secondary" @click="toggleEvents(s.id)">
+                            {{ expandedShipmentIds.includes(s.id) ? 'Ocultar eventos' : `Ver eventos (${s.events?.length || 0})` }}
+                        </button>
                         <button v-if="s.status === 'purchased' && canCreate" type="button" class="button secondary" :disabled="busy" @click="refundShipment(s)">Reembolsar</button>
+                    </div>
+                    <div v-if="expandedShipmentIds.includes(s.id)" class="ship-events-box">
+                        <p v-if="!s.events?.length" class="muted ship-empty">
+                            Aún no se han recibido eventos de EasyPost para este envío. Pulsa «Actualizar estado» para consultar ahora.
+                        </p>
+                        <ul v-else class="ship-timeline">
+                            <li v-for="ev in s.events" :key="ev.id" class="ship-timeline-item">
+                                <div class="ship-timeline-head">
+                                    <span class="ship-pill is-neutral">{{ trackingLabels[ev.status || ''] || ev.status || ev.event_type }}</span>
+                                    <small class="muted">{{ formatEventDate(ev.received_at) }}</small>
+                                </div>
+                                <p class="ship-timeline-msg">{{ eventSummary(ev).message }}</p>
+                                <small v-if="eventSummary(ev).location" class="muted">{{ eventSummary(ev).location }}</small>
+                            </li>
+                        </ul>
                     </div>
                 </article>
             </div>
@@ -807,6 +859,11 @@ onMounted(async () => {
 .ship-history-card { display: grid; gap: 8px; padding: 14px; border-radius: 12px; border: 1px solid #e6e0f2; background: #fff; }
 .ship-history-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .ship-history-meta { margin: 0; font-size: 13px; }
+.ship-events-box { padding: 12px; border-radius: 10px; background: #faf8ff; border: 1px solid #e6dff6; }
+.ship-timeline { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.ship-timeline-item { display: grid; gap: 3px; padding-left: 12px; border-left: 2px solid #8a6ae8; }
+.ship-timeline-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ship-timeline-msg { margin: 0; font-size: 13px; color: #2f2544; }
 .ship-inline-copy { display: flex; gap: 8px; }
 .ship-inline-copy input { flex: 1; min-width: 0; }
 .ship-pagination { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
