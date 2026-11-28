@@ -356,11 +356,14 @@ class ShippingController extends Controller
             return response()->json(['message' => 'Configura primero tu API Key de EasyPost en Configuración de Envíos.'], 422);
         }
 
+        $order = null;
         if (! empty($data['order_id'])) {
-            SalesOrder::where('store_id', $storeId)->findOrFail($data['order_id']);
+            $order = SalesOrder::where('store_id', $storeId)->findOrFail($data['order_id']);
         }
-        if (! empty($data['customer_id'])) {
-            Customer::where('store_id', $storeId)->findOrFail($data['customer_id']);
+        $resolvedCustomerId = ! empty($data['customer_id']) ? (int) $data['customer_id'] : ($order?->customer_id ? (int) $order->customer_id : null);
+        $customer = null;
+        if ($resolvedCustomerId !== null) {
+            $customer = Customer::where('store_id', $storeId)->findOrFail($resolvedCustomerId);
         }
 
         $fromAddress = $setting->default_from_address ?: $this->defaultFromAddress();
@@ -368,6 +371,67 @@ class ShippingController extends Controller
             ...$data['to_address'],
             'country' => $data['to_address']['country'] ?: 'US',
         ];
+
+        $customerAddressSaved = false;
+        if ($customer !== null) {
+            $currentShipping = is_array($customer->shipping_address) ? $customer->shipping_address : [];
+            $incomingShipping = [
+                'line1' => trim((string) ($toAddress['street1'] ?? '')),
+                'line2' => trim((string) ($toAddress['street2'] ?? '')),
+                'city' => trim((string) ($toAddress['city'] ?? '')),
+                'state' => trim((string) ($toAddress['state'] ?? '')),
+                'postal_code' => trim((string) ($toAddress['zip'] ?? '')),
+                'country' => trim((string) ($toAddress['country'] ?? 'US')),
+            ];
+
+            $dirty = false;
+            $hasExistingLine1 = trim((string) ($currentShipping['line1'] ?? '')) !== '';
+            $mergedShipping = $currentShipping;
+            foreach (['line1', 'line2', 'city', 'state', 'postal_code', 'country'] as $k) {
+                $curVal = trim((string) ($currentShipping[$k] ?? ''));
+                if ($curVal === '' && $incomingShipping[$k] !== '') {
+                    $mergedShipping[$k] = mb_substr($incomingShipping[$k], 0, 120);
+                    $dirty = true;
+                }
+            }
+
+            if ($dirty) {
+                $customer->shipping_address = $mergedShipping;
+            }
+
+            if (trim((string) $customer->address) === '' && $incomingShipping['line1'] !== '') {
+                $stateZip = trim($incomingShipping['state'].' '.$incomingShipping['postal_code']);
+                $parts = array_values(array_filter([
+                    $incomingShipping['line1'],
+                    $incomingShipping['line2'],
+                    $incomingShipping['city'],
+                    $stateZip,
+                    $incomingShipping['country'],
+                ], fn ($v) => $v !== ''));
+                if (! empty($parts)) {
+                    $customer->address = mb_substr(implode(', ', $parts), 0, 255);
+                    $dirty = true;
+                }
+            }
+
+            $incomingPhone = trim((string) ($toAddress['phone'] ?? ''));
+            if (trim((string) $customer->phone) === '' && $incomingPhone !== '') {
+                $customer->phone = mb_substr($incomingPhone, 0, 40);
+                $dirty = true;
+            }
+
+            $incomingEmail = trim((string) ($toAddress['email'] ?? ''));
+            if (trim((string) $customer->email) === '' && $incomingEmail !== '') {
+                $customer->email = mb_substr($incomingEmail, 0, 190);
+                $dirty = true;
+            }
+
+            if ($dirty) {
+                $customer->lock_version = ((int) $customer->lock_version) + 1;
+                $customer->save();
+                $customerAddressSaved = ! $hasExistingLine1 || true;
+            }
+        }
 
         try {
             $ep = $client->createShipment($apiKey, $fromAddress, $toAddress, $data['parcel'], [
@@ -396,7 +460,7 @@ class ShippingController extends Controller
         $shipment = Shipment::create([
             'store_id' => $storeId,
             'order_id' => $data['order_id'] ?? null,
-            'customer_id' => $data['customer_id'] ?? null,
+            'customer_id' => $resolvedCustomerId,
             'created_by_user_id' => $request->user()->id,
             'provider' => 'easypost',
             'mode' => $setting->mode,
@@ -415,6 +479,7 @@ class ShippingController extends Controller
                 'shipment' => $shipment,
                 'rates' => $rates,
                 'messages' => $ep['messages'] ?? [],
+                'customer_address_saved' => $customerAddressSaved,
             ],
         ], 201);
     }

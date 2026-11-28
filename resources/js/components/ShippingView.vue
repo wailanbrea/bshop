@@ -432,7 +432,11 @@ async function quoteRates() {
         if (!quotedRates.value.length) {
             error.value = 'EasyPost no devolvió tarifas para esta dirección/paquete. Verifica el código postal y peso.';
         } else {
-            notice.value = `Se encontraron ${quotedRates.value.length} tarifas disponibles.`;
+            const savedSuffix = res.customer_address_saved ? ' · Dirección guardada automáticamente en la ficha del cliente.' : '';
+            notice.value = `Se encontraron ${quotedRates.value.length} tarifas disponibles.${savedSuffix}`;
+        }
+        if (res.customer_address_saved) {
+            await loadPendingOrders();
         }
     } catch (e) {
         error.value = errorMessage(e);
