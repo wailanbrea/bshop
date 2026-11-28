@@ -46,10 +46,27 @@ type PendingOrder = {
     number: string;
     order_kind: string;
     status: string;
+    shipping_stage?: 'without_label' | 'with_label' | 'shipped';
     grand_total: string;
     shipping_total: string;
     currency: string;
     created_at: string | null;
+    shipped_at?: string | null;
+    latest_shipment?: {
+        id: number;
+        mode: 'test' | 'production';
+        status: 'quoted' | 'purchased' | 'voided';
+        carrier: string | null;
+        service: string | null;
+        rate_amount: string | null;
+        currency: string;
+        tracking_code: string | null;
+        tracking_status: string | null;
+        tracker_public_url: string | null;
+        label_url: string | null;
+        label_format: string;
+        purchased_at: string | null;
+    } | null;
     customer: {
         id: number;
         full_name: string;
@@ -146,6 +163,8 @@ const testingConnection = ref(false);
 
 // Pending orders & quote state
 const pendingOrders = ref<PendingOrder[]>([]);
+const orderFilter = ref<'without_label' | 'with_label' | 'shipped' | 'all'>('without_label');
+const orderCounts = ref({ without_label: 0, with_label: 0, shipped: 0, all: 0 });
 const orderSearch = ref('');
 const selectedOrderId = ref<number | null>(null);
 const selectedCustomerId = ref<number | null>(null);
@@ -173,6 +192,8 @@ const shipments = ref<ShipmentRecord[]>([]);
 const expandedShipmentIds = ref<number[]>([]);
 const historyStatus = ref('');
 const historyMode = ref('');
+const historyTracking = ref('');
+const historyCarrier = ref('');
 const historySearch = ref('');
 const historyPage = ref(1);
 const historyLastPage = ref(1);
@@ -232,7 +253,29 @@ function selectPendingOrder(order: PendingOrder) {
     addressWarnings.value = [];
     quotedShipment.value = null;
     quotedRates.value = [];
-    purchasedShipment.value = null;
+    purchasedShipment.value = order.latest_shipment
+        ? {
+            id: order.latest_shipment.id,
+            order_id: order.id,
+            customer_id: order.customer?.id ?? null,
+            mode: order.latest_shipment.mode,
+            status: order.latest_shipment.status,
+            carrier: order.latest_shipment.carrier,
+            service: order.latest_shipment.service,
+            rate_amount: order.latest_shipment.rate_amount,
+            currency: order.latest_shipment.currency,
+            tracking_code: order.latest_shipment.tracking_code,
+            tracking_status: order.latest_shipment.tracking_status,
+            tracker_public_url: order.latest_shipment.tracker_public_url,
+            label_url: order.latest_shipment.label_url,
+            label_format: order.latest_shipment.label_format,
+            refund_status: null,
+            to_address: order.customer?.shipping_address ?? null,
+            purchased_at: order.latest_shipment.purchased_at,
+            created_at: order.latest_shipment.purchased_at,
+            customer: order.customer ? { id: order.customer.id, full_name: order.customer.full_name, phone: order.customer.phone } : null,
+        }
+        : null;
     error.value = '';
     notice.value = '';
     if (order.customer?.shipping_address) {
@@ -313,9 +356,15 @@ async function loadPendingOrders() {
     if (!root.value) return;
     try {
         const res = await api.get(`${root.value}/pending-orders`, {
-            params: { q: orderSearch.value.trim() || undefined },
+            params: {
+                filter: orderFilter.value,
+                q: orderSearch.value.trim() || undefined,
+            },
         });
         pendingOrders.value = Array.isArray(res.data?.data) ? res.data.data : [];
+        if (res.data?.counts) {
+            orderCounts.value = res.data.counts;
+        }
     } catch (e) {
         error.value = errorMessage(e);
     }
@@ -329,6 +378,8 @@ async function loadHistory(targetPage = 1) {
             params: {
                 status: historyStatus.value || undefined,
                 mode: historyMode.value || undefined,
+                tracking_status: historyTracking.value || undefined,
+                carrier: historyCarrier.value || undefined,
                 q: historySearch.value.trim() || undefined,
                 page: targetPage,
             },
@@ -520,7 +571,8 @@ async function copyText(val: string, label: string) {
     }
 }
 
-watch([historyStatus, historyMode], () => loadHistory(1));
+watch(orderFilter, () => loadPendingOrders());
+watch([historyStatus, historyMode, historyTracking, historyCarrier], () => loadHistory(1));
 watch(() => props.store?.id, async () => {
     await loadSettings(true);
     await Promise.all([loadPendingOrders(), loadHistory(1)]);
@@ -565,11 +617,25 @@ onMounted(async () => {
         <div v-if="activeTab === 'create'" class="ship-workspace">
             <section class="panel ship-orders-col">
                 <div class="ship-col-head">
-                    <h3>Pedidos sin etiqueta</h3>
+                    <h3>Pedidos de envío</h3>
                     <button type="button" class="text-button" @click="startManualShipment">+ Envío manual</button>
                 </div>
+                <div class="ship-order-filters" role="group" aria-label="Filtrar pedidos por estado de envío">
+                    <button type="button" class="ship-filter-pill" :class="{ active: orderFilter === 'without_label' }" @click="orderFilter = 'without_label'">
+                        Sin etiqueta ({{ orderCounts.without_label }})
+                    </button>
+                    <button type="button" class="ship-filter-pill" :class="{ active: orderFilter === 'with_label' }" @click="orderFilter = 'with_label'">
+                        Con etiqueta ({{ orderCounts.with_label }})
+                    </button>
+                    <button type="button" class="ship-filter-pill" :class="{ active: orderFilter === 'shipped' }" @click="orderFilter = 'shipped'">
+                        Enviados ({{ orderCounts.shipped }})
+                    </button>
+                    <button type="button" class="ship-filter-pill" :class="{ active: orderFilter === 'all' }" @click="orderFilter = 'all'">
+                        Todos ({{ orderCounts.all }})
+                    </button>
+                </div>
                 <input v-model="orderSearch" type="search" placeholder="Buscar pedido o cliente…" @input="loadPendingOrders" />
-                <div v-if="!pendingOrders.length" class="muted ship-empty">No hay pedidos pendientes de etiqueta. Puedes crear un envío manual.</div>
+                <div v-if="!pendingOrders.length" class="muted ship-empty">No hay pedidos en este filtro. Puedes cambiar de filtro o crear un envío manual.</div>
                 <div v-else class="ship-order-list">
                     <button
                         v-for="order in pendingOrders"
@@ -585,6 +651,12 @@ onMounted(async () => {
                         </div>
                         <span class="ship-order-name">{{ order.customer?.full_name || 'Sin cliente' }}</span>
                         <small class="muted">{{ order.customer?.shipping_address?.street1 || 'Sin dirección guardada' }}</small>
+                        <div class="ship-order-badges">
+                            <span class="ship-mini-pill" :class="order.shipping_stage === 'shipped' ? 'is-prod' : order.shipping_stage === 'with_label' ? 'is-test' : 'is-warn'">
+                                {{ order.shipping_stage === 'shipped' ? (trackingLabels[order.latest_shipment?.tracking_status || ''] || 'Enviado') : order.shipping_stage === 'with_label' ? 'Con etiqueta' : 'Sin etiqueta' }}
+                            </span>
+                            <small v-if="order.latest_shipment?.tracking_code" class="muted">{{ order.latest_shipment.carrier }} · {{ order.latest_shipment.tracking_code }}</small>
+                        </div>
                     </button>
                 </div>
             </section>
@@ -691,10 +763,25 @@ onMounted(async () => {
             <div class="ship-history-filters">
                 <input v-model="historySearch" type="search" placeholder="Buscar tracking, carrier o cliente…" @keyup.enter="loadHistory(1)" />
                 <select v-model="historyStatus">
-                    <option value="">Todos los estados</option>
-                    <option value="purchased">Comprados</option>
-                    <option value="voided">Anulados / Reembolsados</option>
-                    <option value="quoted">Solo cotizados</option>
+                    <option value="">Todas las etiquetas</option>
+                    <option value="purchased">Compradas</option>
+                    <option value="voided">Anuladas / Reembolsadas</option>
+                    <option value="quoted">Solo cotizadas</option>
+                </select>
+                <select v-model="historyTracking">
+                    <option value="">Todos los rastreos</option>
+                    <option value="pre_transit">Etiqueta creada</option>
+                    <option value="in_transit">En tránsito</option>
+                    <option value="out_for_delivery">En reparto</option>
+                    <option value="delivered">Entregado</option>
+                    <option value="issue">Devuelto / Incidencia</option>
+                </select>
+                <select v-model="historyCarrier">
+                    <option value="">Todos los carriers</option>
+                    <option value="USPS">USPS</option>
+                    <option value="FedEx">FedEx</option>
+                    <option value="DHL">DHL</option>
+                    <option value="CanadaPost">Canada Post</option>
                 </select>
                 <select v-model="historyMode">
                     <option value="">Test y Producción</option>
@@ -840,6 +927,14 @@ onMounted(async () => {
 .ship-col-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .ship-col-head h3, .ship-form-col h3, .ship-settings h3 { margin: 0; font-size: 16px; color: #362c4d; }
 .ship-order-list { display: grid; gap: 8px; max-height: 540px; overflow-y: auto; }
+.ship-order-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.ship-filter-pill { padding: 5px 10px; border-radius: 999px; border: 1px solid #dfd8f0; background: #faf8ff; color: #4d4264; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.ship-filter-pill.active { background: #6435ed; border-color: #6435ed; color: #fff; }
+.ship-order-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 3px; }
+.ship-mini-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.ship-mini-pill.is-test { background: #f2ebff; color: #532ea8; }
+.ship-mini-pill.is-prod { background: #e8f8f0; color: #1c6b45; }
+.ship-mini-pill.is-warn { background: #fff6e6; color: #8c5a08; }
 .ship-order-card { display: grid; gap: 3px; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid #e6e0f2; background: #fff; cursor: pointer; font: inherit; }
 .ship-order-card.is-selected { background: #f3eeff; border-color: #6b46d9; }
 .ship-order-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -858,7 +953,7 @@ onMounted(async () => {
 .ship-rate-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-radius: 12px; border: 1px solid #e4def2; background: #fcfbff; }
 .ship-rate-info { display: grid; gap: 2px; min-width: 0; }
 .ship-rate-buy { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.ship-history-filters { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)) auto; gap: 10px; }
+.ship-history-filters { display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr)) auto; gap: 10px; }
 .ship-history-list { display: grid; gap: 10px; }
 .ship-history-card { display: grid; gap: 8px; padding: 14px; border-radius: 12px; border: 1px solid #e6e0f2; background: #fff; }
 .ship-history-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }

@@ -180,17 +180,50 @@ class ShippingController extends Controller
     {
         $storeId = $context->store()->id;
         $q = trim((string) $request->query('q', ''));
+        $filter = (string) $request->query('filter', 'without_label');
+        if (! in_array($filter, ['without_label', 'with_label', 'shipped', 'all'], true)) {
+            $filter = 'without_label';
+        }
 
-        $query = SalesOrder::with('customer:id,full_name,phone,email,address,shipping_address')
-            ->where('store_id', $storeId)
-            ->whereIn('status', ['confirmed', 'fulfilled', 'reserved'])
-            ->whereNotExists(function ($sub) {
-                $sub->selectRaw('1')
-                    ->from('shipments')
-                    ->whereColumn('shipments.order_id', 'orders.id')
-                    ->where('shipments.status', 'purchased');
-            })
-            ->orderByDesc('id');
+        $baseQuery = fn () => SalesOrder::where('store_id', $storeId)
+            ->whereIn('status', ['confirmed', 'fulfilled', 'reserved']);
+
+        $applyFilter = function ($query, string $mode) {
+            if ($mode === 'without_label') {
+                $query->whereNull('shipped_at')
+                    ->whereNotExists(function ($sub) {
+                        $sub->selectRaw('1')
+                            ->from('shipments')
+                            ->whereColumn('shipments.order_id', 'orders.id')
+                            ->where('shipments.status', 'purchased');
+                    });
+            } elseif ($mode === 'with_label') {
+                $query->whereExists(function ($sub) {
+                    $sub->selectRaw('1')
+                        ->from('shipments')
+                        ->whereColumn('shipments.order_id', 'orders.id')
+                        ->where('shipments.status', 'purchased')
+                        ->where(function ($ts) {
+                            $ts->whereNull('shipments.tracking_status')
+                                ->orWhereNotIn('shipments.tracking_status', ['in_transit', 'out_for_delivery', 'delivered']);
+                        });
+                });
+            } elseif ($mode === 'shipped') {
+                $query->where(function ($w) {
+                    $w->whereNotNull('shipped_at')
+                        ->orWhereExists(function ($sub) {
+                            $sub->selectRaw('1')
+                                ->from('shipments')
+                                ->whereColumn('shipments.order_id', 'orders.id')
+                                ->where('shipments.status', 'purchased')
+                                ->whereIn('shipments.tracking_status', ['in_transit', 'out_for_delivery', 'delivered']);
+                        });
+                });
+            }
+        };
+
+        $query = $baseQuery()->with('customer:id,full_name,phone,email,address,shipping_address')->orderByDesc('id');
+        $applyFilter($query, $filter);
 
         if ($q !== '') {
             $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q).'%';
@@ -200,20 +233,57 @@ class ShippingController extends Controller
             });
         }
 
-        $orders = $query->limit(50)->get()->map(function (SalesOrder $order) {
+        $orderRows = $query->limit(60)->get();
+        $orderIds = $orderRows->pluck('id')->all();
+        $latestShipments = empty($orderIds)
+            ? collect()
+            : Shipment::where('store_id', $storeId)
+                ->whereIn('order_id', $orderIds)
+                ->where('status', 'purchased')
+                ->orderByDesc('id')
+                ->get()
+                ->groupBy('order_id')
+                ->map(fn ($group) => $group->first());
+
+        $orders = $orderRows->map(function (SalesOrder $order) use ($latestShipments) {
             $customer = $order->customer;
             $shipping = is_array($customer?->shipping_address) ? $customer->shipping_address : [];
+            /** @var Shipment|null $latest */
+            $latest = $latestShipments->get($order->id);
+
+            $shippingStage = 'without_label';
+            if ($order->shipped_at !== null || in_array($latest?->tracking_status, ['in_transit', 'out_for_delivery', 'delivered'], true)) {
+                $shippingStage = 'shipped';
+            } elseif ($latest !== null) {
+                $shippingStage = 'with_label';
+            }
 
             return [
                 'id' => $order->id,
                 'number' => $order->basket_number ?: (string) $order->id,
                 'order_kind' => $order->order_kind,
                 'status' => $order->status,
+                'shipping_stage' => $shippingStage,
                 'grand_total' => (string) $order->grand_total,
                 'shipping_total' => (string) $order->shipping_total,
                 'currency' => $order->currency,
                 'created_at' => $order->created_at?->toIso8601String(),
                 'shipped_at' => $order->shipped_at?->toIso8601String(),
+                'latest_shipment' => $latest ? [
+                    'id' => $latest->id,
+                    'mode' => $latest->mode,
+                    'status' => $latest->status,
+                    'carrier' => $latest->carrier,
+                    'service' => $latest->service,
+                    'rate_amount' => $latest->rate_amount !== null ? (string) $latest->rate_amount : null,
+                    'currency' => $latest->currency,
+                    'tracking_code' => $latest->tracking_code,
+                    'tracking_status' => $latest->tracking_status,
+                    'tracker_public_url' => $latest->tracker_public_url,
+                    'label_url' => $latest->label_url,
+                    'label_format' => $latest->label_format,
+                    'purchased_at' => $latest->purchased_at?->toIso8601String(),
+                ] : null,
                 'customer' => $customer ? [
                     'id' => $customer->id,
                     'full_name' => $customer->full_name,
@@ -235,7 +305,22 @@ class ShippingController extends Controller
             ];
         });
 
-        return response()->json(['data' => $orders]);
+        $countFor = function (string $mode) use ($baseQuery, $applyFilter): int {
+            $q = $baseQuery();
+            $applyFilter($q, $mode);
+
+            return $q->count();
+        };
+
+        return response()->json([
+            'data' => $orders,
+            'counts' => [
+                'without_label' => $countFor('without_label'),
+                'with_label' => $countFor('with_label'),
+                'shipped' => $countFor('shipped'),
+                'all' => $countFor('all'),
+            ],
+        ]);
     }
 
     public function indexShipments(Request $request, StoreContext $context)
@@ -243,6 +328,8 @@ class ShippingController extends Controller
         $storeId = $context->store()->id;
         $status = $request->query('status');
         $mode = $request->query('mode');
+        $trackingStatus = trim((string) $request->query('tracking_status', ''));
+        $carrier = trim((string) $request->query('carrier', ''));
         $q = trim((string) $request->query('q', ''));
 
         $query = Shipment::with([
@@ -258,6 +345,17 @@ class ShippingController extends Controller
         }
         if (in_array($mode, ['test', 'production'], true)) {
             $query->where('mode', $mode);
+        }
+        if ($trackingStatus !== '') {
+            if ($trackingStatus === 'issue') {
+                $query->whereIn('tracking_status', ['return_to_sender', 'failure', 'cancelled', 'error']);
+            } else {
+                $query->where('tracking_status', $trackingStatus);
+            }
+        }
+        if ($carrier !== '') {
+            $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $carrier).'%';
+            $query->whereRaw("carrier LIKE ? ESCAPE '!'", [$pattern]);
         }
         if ($q !== '') {
             $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q).'%';
