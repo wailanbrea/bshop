@@ -41,7 +41,11 @@ function changed(customer:SalesCustomer) { selectCustomer(customer); refresh.val
     <p v-else class="notice">No hay una sucursal autorizada para consultar clientes.</p>
 </template>
 <style scoped>
-.customers-page-wrap { display: grid; gap: 14px; }
+.customers-page-wrap { display: grid; gap: 14px; min-width: 0; }
 .customers-top-bar { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .customers-workspace { min-width: 0; }
+@media (max-width: 650px) {
+    .customers-top-bar { justify-content: stretch; }
+    .customers-top-bar .button { width: 100%; justify-content: center; }
+}
 </style>

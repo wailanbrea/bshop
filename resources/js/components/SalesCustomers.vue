@@ -62,8 +62,31 @@ onUnmounted(() => { window.removeEventListener('bshop:customer-changed',customer
 </script>
 <template>
     <section class="sales-customers sales-surface" :class="{'customer-directory':allowArchived}" aria-label="Seleccionar cliente">
-        <div class="directory-heading"><h2>{{ allowArchived ? 'Directorio' : 'Seleccionar cliente' }}</h2><span v-if="allowArchived" class="directory-count">{{ total }}</span></div><label class="sr-only" :for="searchId">Buscar cliente</label><input :id="searchId" v-model="query" type="search" maxlength="120" :placeholder="allowArchived ? 'Nombre, teléfono o correo…' : 'Nombre o teléfono…'" autocomplete="off">
-        <label v-if="allowArchived">Estado de clientes<select v-model="filter"><option value="active">Activos</option><option value="archived">Archivados</option><option value="all">Todos</option></select></label>
+        <div class="directory-heading">
+            <div class="directory-title-group">
+                <h2>{{ allowArchived ? 'Directorio' : 'Seleccionar cliente' }}</h2>
+                <span v-if="allowArchived" class="directory-count">{{ total }}</span>
+            </div>
+            <div v-if="manage && allowArchived" class="directory-actions">
+                <button type="button" class="button primary" :disabled="busy || !!pending" @click="newCustomer">+ Nuevo cliente</button>
+                <button type="button" class="button secondary" :disabled="busy || !!pending" @click="(e) => { importOpener = e.currentTarget as HTMLElement; importOpen = true; }">Importar WhatsApp</button>
+            </div>
+        </div>
+        <div v-if="allowArchived" class="directory-filters">
+            <div class="directory-search-field">
+                <label class="sr-only" :for="searchId">Buscar cliente</label>
+                <input :id="searchId" v-model="query" type="search" maxlength="120" placeholder="Nombre, teléfono o correo…" autocomplete="off">
+            </div>
+            <label class="directory-status-filter">Estado de clientes<select v-model="filter"><option value="active">Activos</option><option value="archived">Archivados</option><option value="all">Todos</option></select></label>
+        </div>
+        <template v-else>
+            <label class="sr-only" :for="searchId">Buscar cliente</label>
+            <input :id="searchId" v-model="query" type="search" maxlength="120" placeholder="Nombre o teléfono…" autocomplete="off">
+            <div v-if="manage" class="customer-action-stack">
+                <button type="button" class="button primary full" :disabled="busy || !!pending" @click="newCustomer">+ Nuevo cliente</button>
+                <button type="button" class="button secondary full" :disabled="busy || !!pending" @click="(e) => { importOpener = e.currentTarget as HTMLElement; importOpen = true; }">Importar WhatsApp</button>
+            </div>
+        </template>
         <p v-if="error && !open" class="notice error" role="alert">{{ error }}</p><p v-if="loading" class="muted" role="status">Buscando clientes…</p>
         <div v-if="listError" class="notice error" role="alert"><p>{{ listError }}</p><button type="button" class="button secondary" :disabled="loading" @click="load(requestedPage)">Reintentar búsqueda de clientes</button></div>
         <div v-if="allowArchived && customers.length" class="directory-table" :aria-busy="loading">
@@ -72,12 +95,15 @@ onUnmounted(() => { window.removeEventListener('bshop:customer-changed',customer
                 <tbody>
                     <tr v-for="customer in customers" :key="customer.id"
                         @click="!busy && !pending && !loading && !listError && emit('select', customer)">
-                        <td><button type="button" class="directory-name" :disabled="busy || !!pending || loading || !!listError"
-                            @click.stop="emit('select', customer)">{{ customer.full_name }}</button>
-                            <small class="directory-mobile">{{ customer.phone || 'Sin teléfono' }}</small></td>
-                        <td>{{ customer.phone || '—' }}</td><td>{{ customer.email || '—' }}</td>
+                        <td>
+                            <button type="button" class="directory-name" :disabled="busy || !!pending || loading || !!listError"
+                                @click.stop="emit('select', customer)">{{ customer.full_name }}</button>
+                            <small class="directory-mobile">{{ customer.phone || 'Sin teléfono' }} · {{ customer.shipping_address?.line1 || customer.address || 'Falta dirección' }}</small>
+                        </td>
+                        <td class="directory-phone">{{ customer.phone || '—' }}</td>
+                        <td>{{ customer.email || '—' }}</td>
                         <td>{{ customer.shipping_address?.line1 || customer.address || 'Falta dirección' }}</td>
-                        <td>{{ customer.status === 'archived' ? 'Archivado' : 'Activo' }}</td>
+                        <td class="directory-status-cell"><span class="directory-status" :class="{'is-archived': customer.status === 'archived'}">{{ customer.status === 'archived' ? 'Archivado' : 'Activo' }}</span></td>
                     </tr>
                 </tbody>
             </table>
@@ -86,10 +112,6 @@ onUnmounted(() => { window.removeEventListener('bshop:customer-changed',customer
         <p v-if="!loading && !listError && !customers.length" class="muted">No hay clientes con esa búsqueda.</p>
         <div v-if="lastPage > 1" class="catalog-pagination"><button type="button" class="button secondary" :disabled="page <= 1 || loading || !!listError" @click="load(page - 1)">Anterior</button><span>{{ page }}/{{ lastPage }}</span><button type="button" class="button secondary" :disabled="page >= lastPage || loading || !!listError" @click="load(page + 1)">Siguiente</button></div>
         <article v-if="selected && !allowArchived" class="customer-summary"><h3>{{ selected.full_name }}</h3><p>{{ selected.phone || 'Sin teléfono' }}</p><template v-if="summary"><dl><dt>Compras</dt><dd>{{ summary.purchase_count }}</dd><dt>Saldo pendiente en esta sucursal</dt><dd>{{ amount(summary.pending_total, currency) }}</dd></dl><div v-if="summary.open_baskets.length"><h4>Apartados abiertos</h4><button v-for="basket in summary.open_baskets" :key="basket.id" type="button" class="text-button" @click="emit('openOrder', basket.id)">Abrir #{{ basket.id }} · {{ amount(basket.total, currency) }}</button></div></template><p v-if="summary?.customer?.notes || selected.notes" class="customer-notes">{{ summary?.customer?.notes || selected.notes }}</p></article>
-        <div v-if="manage" class="customer-action-stack">
-            <button type="button" class="button secondary full" :disabled="busy || !!pending" @click="newCustomer">+ Nuevo cliente</button>
-            <button type="button" class="button secondary full" :disabled="busy || !!pending" @click="(e) => { importOpener = e.currentTarget as HTMLElement; importOpen = true; }">Importar WhatsApp</button>
-        </div>
     </section>
     <CustomerContactImportModal :open="importOpen" :root="root" :opener="importOpener" @close="importOpen = false" @imported="() => load(1)" />
     <AppDialog :open="open" title="Nuevo cliente" :busy="busy || !!pending" :return-focus="opener" @close="open = false">
@@ -99,25 +121,50 @@ onUnmounted(() => { window.removeEventListener('bshop:customer-changed',customer
 </template>
 
 <style scoped>
-.customer-directory { background:white; border:1px solid #e7e3f1; border-radius:20px; padding:20px; box-shadow:0 6px 24px #29204604; }
-.customer-directory .directory-heading { display:flex; align-items:center; justify-content:space-between; margin-bottom:18px; }
+.customer-directory { background:white; border:1px solid #e7e3f1; border-radius:20px; padding:20px; box-shadow:0 6px 24px #29204604; min-width:0; }
+.directory-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:16px; }
+.directory-title-group { display:flex; align-items:center; gap:10px; min-width:0; }
 .customer-directory .directory-heading h2 { font-size:18px; margin:0; font-weight:700; color:#3d3253; }
-.directory-count { display:flex; align-items:center; justify-content:center; min-width:28px; height:28px; padding:0 8px; color:#947bb6; background:#f3effa; border-radius:8px; font-size:12px; font-weight:650; }
-.customer-action-stack { display:grid; gap:8px; margin-top:10px; }
-.customer-directory > input { background:#faf9fd; border-color:#e6e0ef; border-radius:12px; }
-.customer-directory > label:not(.sr-only) { display:grid; gap:8px; margin-top:16px; font-size:12px; color:#796b87; font-weight:550; }
-.customer-directory select { border-color:#e6e0ef; border-radius:12px; color:#5d4e72; }
+.directory-count { display:inline-flex; align-items:center; justify-content:center; min-width:28px; height:28px; padding:0 8px; color:#6d4db5; background:#f3effa; border-radius:8px; font-size:12px; font-weight:650; }
+.directory-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.directory-actions .button { min-height:44px; padding:10px 16px; font-size:14px; white-space:nowrap; }
+.customer-action-stack { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:10px 0 12px; }
+.customer-action-stack .button { min-height:44px; padding:10px 12px; font-size:14px; }
+.directory-filters { display:grid; grid-template-columns:minmax(0,1fr) minmax(180px,230px); align-items:end; gap:12px; margin-bottom:14px; }
+.directory-search-field { min-width:0; }
+.directory-search-field input { background:#faf9fd; border-color:#e6e0ef; border-radius:12px; min-height:46px; }
+.directory-status-filter { display:grid; gap:6px; margin:0; font-size:12px; color:#796b87; font-weight:550; min-width:0; }
+.directory-status-filter select { border-color:#e6e0ef; border-radius:12px; color:#5d4e72; min-height:46px; padding:10px 14px; }
 
-.directory-table { overflow-x:auto; margin:16px 0; }
+.directory-table { overflow-x:auto; margin:12px 0 16px; }
 .directory-table table { width:100%; border-collapse:collapse; text-align:left; }
-.directory-table th, .directory-table td { padding:12px 10px; border-bottom:1px solid #e7e3f1; overflow-wrap:anywhere; }
-.directory-table th { background:#f7f4fb; }
+.directory-table th, .directory-table td { padding:12px 10px; border-bottom:1px solid #e7e3f1; overflow-wrap:anywhere; vertical-align:middle; }
+.directory-table th { background:#f7f4fb; font-size:13px; color:#4f4365; white-space:nowrap; }
 .directory-table tbody tr { cursor:pointer; }
 .directory-table tbody tr:hover, .directory-table tbody tr:focus-within { background:#faf7ff; }
 .directory-name { min-height:36px; border:0; background:transparent; color:#45219c; font:inherit; font-weight:650; text-align:left; padding:0; }
-.directory-mobile { display:none; }
-@media(max-width:650px) {
+.directory-phone { white-space:nowrap; }
+.directory-status-cell { white-space:nowrap; }
+.directory-status { display:inline-flex; align-items:center; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; background:#f0faf5; border:1px solid #cfebdf; color:#27734e; white-space:nowrap; }
+.directory-status.is-archived { background:#f5f1f3; border-color:#e6dde2; color:#7b6570; }
+.directory-mobile { display:none; color:#746985; font-size:12px; line-height:1.35; margin-top:2px; }
+
+@media (max-width: 960px) {
+    .customer-directory { padding:16px; }
+    .directory-table :is(th,td):nth-child(3) { display:none; }
+}
+@media (max-width: 650px) {
+    .customer-directory { padding:14px; border-radius:16px; }
+    .directory-heading { flex-direction:column; align-items:stretch; gap:10px; }
+    .directory-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; }
+    .directory-actions .button { width:100%; justify-content:center; padding:10px 10px; font-size:13.5px; }
+    .directory-filters { grid-template-columns:minmax(0,1fr); gap:10px; }
     .directory-table :is(th,td):nth-child(n+2):nth-child(-n+4) { display:none; }
+    .directory-table th, .directory-table td { padding:10px 8px; }
     .directory-mobile { display:block; }
+    .customer-action-stack { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width: 380px) {
+    .directory-actions { grid-template-columns:minmax(0,1fr); }
 }
 </style>
