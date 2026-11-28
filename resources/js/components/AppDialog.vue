@@ -43,7 +43,7 @@ onUnmounted(() => { dialog.value?.close(); release(); });
         <dialog ref="dialog" class="app-dialog" :class="{ 'app-dialog-wide': wide, 'app-dialog-drawer': drawer }" :aria-labelledby="titleId" :aria-busy="busy" @cancel="cancel">
             <header class="dialog-heading">
                 <h2 :id="titleId" ref="heading" tabindex="-1">{{ title }}</h2>
-                <button type="button" class="icon-button" aria-label="Cerrar formulario" :disabled="busy" @click="emit('close')">×</button>
+                <button type="button" class="icon-button dialog-close-btn" aria-label="Cerrar formulario" :disabled="busy" @click="emit('close')">×</button>
             </header>
             <div v-if="$slots.notice" class="dialog-notice"><slot name="notice" /></div>
             <div class="dialog-content"><slot /></div>
@@ -53,4 +53,7 @@ onUnmounted(() => { dialog.value?.close(); release(); });
 </template>
 <style scoped>.dialog-notice{flex-shrink:0;min-width:0;padding:0 24px;max-height:30dvh;overflow-y:auto}.dialog-notice :deep(.notice){margin:12px 0;overflow-wrap:anywhere}
 .app-dialog.app-dialog-drawer { position:fixed; inset:0 0 0 auto; margin:0; width:min(100%, 620px); max-width:none; height:100dvh; max-height:none; border-radius:0; }
+.dialog-close-btn { background:#dc2626; color:#ffffff; font-size:24px; font-weight:700; line-height:1; border-radius:10px; box-shadow:0 2px 6px rgba(220,38,38,0.25); cursor:pointer; }
+.dialog-close-btn:hover:not(:disabled) { background:#b91c1c; color:#ffffff; }
+.dialog-close-btn:focus-visible { outline:3px solid #fca5a5; outline-offset:2px; }
 </style>
