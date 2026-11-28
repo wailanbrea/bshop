@@ -78,21 +78,59 @@ class CustomerController extends Controller
 
     public function index(Request $request, StoreContext $context)
     {
-        $data = $request->validate(['q' => ['nullable', 'string', 'max:120'], 'page' => ['nullable', 'integer', 'min:1'], 'status' => ['nullable', 'in:active,archived,all']]);
+        $data = $request->validate([
+            'q' => ['nullable', 'string', 'max:120'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'status' => ['nullable', 'in:active,archived,all'],
+            'purchases' => ['nullable', 'in:all,with_purchases,without_purchases'],
+            'sort' => ['nullable', 'in:purchases_first,name'],
+        ]);
         $storeBase = Customer::query()->where('store_id', $context->store()->id);
         $registeredTotal = (clone $storeBase)->count();
         $activeTotal = (clone $storeBase)->where('status', 'active')->count();
         $archivedTotal = $registeredTotal - $activeTotal;
 
-        $query = clone $storeBase;
+        $query = (clone $storeBase)
+            ->select('customers.*')
+            ->selectSub(
+                DB::table('orders')
+                    ->selectRaw('COUNT(*)')
+                    ->whereColumn('orders.customer_id', 'customers.id')
+                    ->whereColumn('orders.store_id', 'customers.store_id')
+                    ->where('orders.status', '!=', 'cancelled'),
+                'purchase_count'
+            );
+
         if (($data['status'] ?? 'active') !== 'all') {
             $query->where('status', $data['status'] ?? 'active');
+        }
+        $purchasesFilter = $data['purchases'] ?? 'all';
+        if ($purchasesFilter === 'with_purchases') {
+            $query->whereExists(fn ($sub) => $sub->select(DB::raw(1))
+                ->from('orders')
+                ->whereColumn('orders.customer_id', 'customers.id')
+                ->whereColumn('orders.store_id', 'customers.store_id')
+                ->where('orders.status', '!=', 'cancelled'));
+        } elseif ($purchasesFilter === 'without_purchases') {
+            $query->whereNotExists(fn ($sub) => $sub->select(DB::raw(1))
+                ->from('orders')
+                ->whereColumn('orders.customer_id', 'customers.id')
+                ->whereColumn('orders.store_id', 'customers.store_id')
+                ->where('orders.status', '!=', 'cancelled'));
         }
         if (! empty($data['q'])) {
             $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], trim($data['q'])).'%';
             $query->where(fn ($q) => $q->whereRaw("full_name LIKE ? ESCAPE '!'", [$pattern])->orWhereRaw("phone LIKE ? ESCAPE '!'", [$pattern])->orWhereRaw("email LIKE ? ESCAPE '!'", [$pattern]));
         }
-        $page = $query->orderBy('full_name')->paginate(15);
+
+        $sort = $data['sort'] ?? 'purchases_first';
+        if ($sort === 'purchases_first') {
+            $query->orderByDesc('purchase_count')->orderBy('full_name');
+        } else {
+            $query->orderBy('full_name');
+        }
+
+        $page = $query->paginate(15);
 
         return response()->json([
             'data' => $page->items(),

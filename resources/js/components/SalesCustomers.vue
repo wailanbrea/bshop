@@ -17,6 +17,7 @@ const emit = defineEmits<{ select: [SalesCustomer]; openOrder: [number]; summary
 const componentId = useId(); const searchId = `${componentId}-customer-search`; const formId = `${componentId}-customer-form`;
 const journalKey = `bshop:pending-customer:${props.actorId}:${props.root}`;
 const filter = ref('active');
+const purchaseMode = ref<'purchases_first' | 'with_purchases' | 'without_purchases' | 'name'>('purchases_first');
 const query = ref(''); const customers = ref<SalesCustomer[]>([]); const loading = ref(false); const error = ref('');
 const page = ref(1); const lastPage = ref(1); const total = ref(0); const registeredTotal = ref<number | null>(null); const activeTotal = ref<number | null>(null); const archivedTotal = ref<number | null>(null); const summary = ref<CustomerSummary | null>(null);
 const listError = ref(''); const requestedPage = ref(1);
@@ -25,11 +26,16 @@ let token = 0; let summaryToken = 0; let controller: AbortController | undefined
 async function load(target = 1) {
     clearTimeout(timer); requestedPage.value = target;
     const version = ++token; controller?.abort(); controller = new AbortController(); loading.value = true; listError.value = '';
-    try { const result = await api.get(`${props.root}/customers`, { signal: controller.signal, params: { q: query.value, page: target, ...(props.allowArchived ? {status:filter.value} : {}) } }); if (version === token) { if (result.data.meta.current_page > result.data.meta.last_page) { await load(Math.max(1,result.data.meta.last_page)); return; } customers.value = result.data.data; total.value = result.data.meta.total; registeredTotal.value = typeof result.data.meta.registered_total === 'number' ? result.data.meta.registered_total : result.data.meta.total; activeTotal.value = typeof result.data.meta.active_total === 'number' ? result.data.meta.active_total : null; archivedTotal.value = typeof result.data.meta.archived_total === 'number' ? result.data.meta.archived_total : null; page.value = result.data.meta.current_page; lastPage.value = result.data.meta.last_page; } }
+    const purchaseParams = props.allowArchived ? {
+        status: filter.value,
+        purchases: purchaseMode.value === 'with_purchases' ? 'with_purchases' : purchaseMode.value === 'without_purchases' ? 'without_purchases' : 'all',
+        sort: purchaseMode.value === 'name' || purchaseMode.value === 'without_purchases' ? 'name' : 'purchases_first',
+    } : {};
+    try { const result = await api.get(`${props.root}/customers`, { signal: controller.signal, params: { q: query.value, page: target, ...purchaseParams } }); if (version === token) { if (result.data.meta.current_page > result.data.meta.last_page) { await load(Math.max(1,result.data.meta.last_page)); return; } customers.value = result.data.data; total.value = result.data.meta.total; registeredTotal.value = typeof result.data.meta.registered_total === 'number' ? result.data.meta.registered_total : result.data.meta.total; activeTotal.value = typeof result.data.meta.active_total === 'number' ? result.data.meta.active_total : null; archivedTotal.value = typeof result.data.meta.archived_total === 'number' ? result.data.meta.archived_total : null; page.value = result.data.meta.current_page; lastPage.value = result.data.meta.last_page; } }
     catch (e) { if (version === token && !axios.isCancel(e)) listError.value = errorMessage(e); }
     finally { if (version === token) loading.value = false; }
 }
-watch(filter, () => load());
+watch([filter, purchaseMode], () => load());
 watch(() => props.refresh, () => load(page.value));
 watch(query, () => { ++token; controller?.abort(); loading.value = true; listError.value = ''; requestedPage.value = 1; clearTimeout(timer); timer = setTimeout(() => load(), 200); });
 watch(() => props.root, () => load(), { immediate: true });
@@ -79,6 +85,14 @@ onUnmounted(() => { window.removeEventListener('bshop:customer-changed',customer
                 <label class="sr-only" :for="searchId">Buscar cliente</label>
                 <input :id="searchId" v-model="query" type="search" maxlength="120" placeholder="Nombre, teléfono o correo…" autocomplete="off">
             </div>
+            <label class="directory-status-filter">Historial de compras
+                <select v-model="purchaseMode">
+                    <option value="purchases_first">Con compras primero</option>
+                    <option value="with_purchases">Solo con compras</option>
+                    <option value="without_purchases">Sin compras</option>
+                    <option value="name">Nombre (A–Z)</option>
+                </select>
+            </label>
             <label class="directory-status-filter">Estado de clientes<select v-model="filter"><option value="active">Activos</option><option value="archived">Archivados</option><option value="all">Todos</option></select></label>
         </div>
         <template v-else>
@@ -98,8 +112,11 @@ onUnmounted(() => { window.removeEventListener('bshop:customer-changed',customer
                     <tr v-for="customer in customers" :key="customer.id"
                         @click="!busy && !pending && !loading && !listError && emit('select', customer)">
                         <td>
-                            <button type="button" class="directory-name" :disabled="busy || !!pending || loading || !!listError"
-                                @click.stop="emit('select', customer)">{{ customer.full_name }}</button>
+                            <div class="directory-name-row">
+                                <button type="button" class="directory-name" :disabled="busy || !!pending || loading || !!listError"
+                                    @click.stop="emit('select', customer)">{{ customer.full_name }}</button>
+                                <span v-if="(customer.purchase_count ?? 0) > 0" class="directory-purchase-badge">{{ customer.purchase_count }} {{ customer.purchase_count === 1 ? 'compra' : 'compras' }}</span>
+                            </div>
                             <small class="directory-mobile">{{ customer.phone || 'Sin teléfono' }} · {{ customer.shipping_address?.line1 || customer.address || 'Falta dirección' }}</small>
                         </td>
                         <td class="directory-phone">{{ customer.phone || '—' }}</td>
@@ -133,7 +150,7 @@ onUnmounted(() => { window.removeEventListener('bshop:customer-changed',customer
 .directory-actions .button { min-height:44px; padding:10px 16px; font-size:14px; white-space:nowrap; }
 .customer-action-stack { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:10px 0 12px; }
 .customer-action-stack .button { min-height:44px; padding:10px 12px; font-size:14px; }
-.directory-filters { display:grid; grid-template-columns:minmax(0,1fr) minmax(180px,230px); align-items:end; gap:12px; margin-bottom:14px; }
+.directory-filters { display:grid; grid-template-columns:minmax(0,1fr) minmax(190px,220px) minmax(150px,180px); align-items:end; gap:12px; margin-bottom:14px; }
 .directory-search-field { min-width:0; }
 .directory-search-field input { background:#faf9fd; border-color:#e6e0ef; border-radius:12px; min-height:46px; }
 .directory-status-filter { display:grid; gap:6px; margin:0; font-size:12px; color:#796b87; font-weight:550; min-width:0; }
@@ -145,7 +162,9 @@ onUnmounted(() => { window.removeEventListener('bshop:customer-changed',customer
 .directory-table th { background:#f7f4fb; font-size:13px; color:#4f4365; white-space:nowrap; }
 .directory-table tbody tr { cursor:pointer; }
 .directory-table tbody tr:hover, .directory-table tbody tr:focus-within { background:#faf7ff; }
+.directory-name-row { display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; }
 .directory-name { min-height:36px; border:0; background:transparent; color:#45219c; font:inherit; font-weight:650; text-align:left; padding:0; }
+.directory-purchase-badge { display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:650; background:#f2eefb; border:1px solid #dfd5f6; color:#5b3da8; white-space:nowrap; }
 .directory-phone { white-space:nowrap; }
 .directory-status-cell { white-space:nowrap; }
 .directory-status { display:inline-flex; align-items:center; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; background:#f0faf5; border:1px solid #cfebdf; color:#27734e; white-space:nowrap; }
@@ -154,6 +173,8 @@ onUnmounted(() => { window.removeEventListener('bshop:customer-changed',customer
 
 @media (max-width: 960px) {
     .customer-directory { padding:16px; }
+    .directory-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .directory-search-field { grid-column:1 / -1; }
     .directory-table :is(th,td):nth-child(3) { display:none; }
 }
 @media (max-width: 650px) {
