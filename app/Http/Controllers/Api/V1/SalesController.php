@@ -213,6 +213,8 @@ class SalesController extends Controller
         $customer = Customer::where('store_id', $context->store()->id)->findOrFail($request->route('customer'));
         $orders = SalesOrder::where('store_id', $context->store()->id)->where('customer_id', $customer->id)->where('status', '!=', 'cancelled')->with('items:id,order_id,product_name_snapshot,quantity,line_total')->orderByDesc('id')->get();
         $due = '0.0000';
+        $invoicedTotal = '0.0000';
+        $paidTotal = '0.0000';
         $positions = [];
         $invoices = [];
         $credit = '0.0000';
@@ -222,6 +224,8 @@ class SalesController extends Controller
             $invoices[$order->id] = $invoice?->invoice_number;
             $position = OrderSettlement::position($order, $invoice?->id);
             $positions[$order->id] = $position;
+            $invoicedTotal = bcadd($invoicedTotal, $position['net_total'], 4);
+            $paidTotal = bcadd($paidTotal, $position['paid_total'] ?? '0.0000', 4);
             $due = bcadd($due, $position['pending_total'], 4);
             $credit = bcadd($credit, $position['credit_available'], 4);
             $refunded = bcadd($refunded, $position['refunded_total'], 4);
@@ -246,6 +250,6 @@ class SalesController extends Controller
             ])->values(),
         ])->values();
 
-        return response()->json(['data' => ['customer' => $customer, 'currency' => BusinessProfile::current()->default_currency, 'credit_available' => $credit, 'refunded_total' => $refunded, 'pending_returns' => DB::table('sales_returns')->where('store_id', $context->store()->id)->where('customer_id', $customer->id)->where('status', 'received')->count(), 'pending_total' => $due, 'purchase_count' => $orders->whereIn('status', ['fulfilled', 'confirmed'])->count(), 'last_purchase_at' => $orders->firstWhere('status', 'fulfilled')?->created_at?->toIso8601String(), 'open_baskets' => $open->map(fn ($o) => ['id' => $o->id, 'status' => $o->status, 'total' => $positions[$o->id]['net_total']])->values(), 'purchase_history' => $purchaseHistory]]);
+        return response()->json(['data' => ['customer' => $customer, 'currency' => BusinessProfile::current()->default_currency, 'credit_available' => $credit, 'refunded_total' => $refunded, 'pending_returns' => DB::table('sales_returns')->where('store_id', $context->store()->id)->where('customer_id', $customer->id)->where('status', 'received')->count(), 'invoiced_total' => $invoicedTotal, 'paid_total' => $paidTotal, 'pending_total' => $due, 'purchase_count' => $orders->whereIn('status', ['fulfilled', 'confirmed'])->count(), 'last_purchase_at' => $orders->firstWhere('status', 'fulfilled')?->created_at?->toIso8601String(), 'open_baskets' => $open->map(fn ($o) => ['id' => $o->id, 'status' => $o->status, 'total' => $positions[$o->id]['net_total']])->values(), 'purchase_history' => $purchaseHistory]]);
     }
 }

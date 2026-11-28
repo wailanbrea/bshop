@@ -158,8 +158,12 @@ onMounted(() => {
                 </div>
                 <section v-if="canSummary" class="customer-summary profile-activity" aria-label="Actividad del cliente" :aria-busy="!summary">
                     <div class="profile-section-heading"><h4>Resumen comercial</h4><span>{{ storeName || 'Esta sucursal' }}</span></div>
-                    <div class="profile-metrics">
-                        <div class="profile-metric balance-metric" :class="{'metric-wide':summary && amount(summary.pending_total, summary.currency || currency || 'USD').length > 16}"><span>Saldo pendiente</span><strong class="profile-money">{{ summary ? amount(summary.pending_total, summary.currency || currency || 'USD') : '—' }}</strong></div>
+                    <div class="profile-metrics profile-metrics-money">
+                        <div class="profile-metric invoiced-metric"><span>Total facturado</span><strong class="profile-money">{{ summary ? amount(summary.invoiced_total || '0', summary.currency || currency || 'USD') : '—' }}</strong></div>
+                        <div class="profile-metric paid-metric"><span>Pagado</span><strong class="profile-money">{{ summary ? amount(summary.paid_total || '0', summary.currency || currency || 'USD') : '—' }}</strong></div>
+                        <div class="profile-metric balance-metric"><span>Saldo pendiente</span><strong class="profile-money">{{ summary ? amount(summary.pending_total, summary.currency || currency || 'USD') : '—' }}</strong></div>
+                    </div>
+                    <div class="profile-metrics profile-metrics-counts">
                         <div class="profile-metric"><span>Compras</span><strong>{{ summary ? summary.purchase_count : '—' }}</strong></div>
                         <div class="profile-metric"><span>Apartados abiertos</span><strong>{{ summary ? summary.open_baskets.length : '—' }}</strong></div>
                     </div>
@@ -269,13 +273,22 @@ onMounted(() => {
 .profile-section-heading h4 { margin:0; font-size:14px; font-weight:650; color:#393449; }
 .profile-section-heading > span { color:#766c83; font-size:12px; }
 .profile-activity.customer-summary { margin:0; padding:0; border:0; }
-.profile-metrics { display:grid; grid-template-columns:minmax(0,1.45fr) repeat(2,minmax(0,1fr)); gap:10px; }
-.profile-metric { min-width:0; display:flex; flex-direction:column; justify-content:space-between; gap:12px; padding:16px; background:#faf9fc; border:1px solid #eeebf3; border-radius:14px; }
+.profile-metrics { display:grid; gap:10px; }
+.profile-metrics-money { grid-template-columns:repeat(3,minmax(0,1fr)); margin-bottom:10px; }
+.profile-metrics-counts { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.profile-metric { min-width:0; display:flex; flex-direction:column; justify-content:space-between; gap:10px; padding:14px 16px; background:#faf9fc; border:1px solid #eeebf3; border-radius:14px; }
 .profile-metric > span { color:#777081; font-size:12px; line-height:1.4; }
-.profile-metric > strong { font-size:28px; line-height:1.1; letter-spacing:-.8px; color:#302b3f; font-weight:720; font-variant-numeric:tabular-nums; }
+.profile-metric > strong { font-size:26px; line-height:1.1; letter-spacing:-.6px; color:#302b3f; font-weight:720; font-variant-numeric:tabular-nums; }
+.invoiced-metric { background:#f5f2ff; border-color:#e2d9fb; }
+.invoiced-metric > span { color:#5d3fa8; }
+.invoiced-metric > .profile-money { color:#40218a; }
+.paid-metric { background:#eefaf4; border-color:#cdebd9; }
+.paid-metric > span { color:#246b47; }
+.paid-metric > .profile-money { color:#1c5d3c; }
 .balance-metric { background:#fff9ee; border-color:#f2e7cf; }
 .balance-metric > span { color:#90713f; }
-.profile-metric > .profile-money { font-size:clamp(20px,4cqi,30px); white-space:nowrap; color:#815b24; }
+.profile-metric > .profile-money { font-size:clamp(18px,3.2cqi,26px); white-space:nowrap; }
+.balance-metric > .profile-money { color:#815b24; }
 .metric-wide { grid-column:1 / -1; }
 .metric-wide > .profile-money { font-size:clamp(17px,4cqi,30px); }
 .profile-contact-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:0; }
@@ -331,8 +344,8 @@ onMounted(() => {
     .profile-metric { gap:8px; padding:14px; }
 }
 @container customer-profile (max-width:460px) {
-    .profile-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
-    .balance-metric { grid-column:1 / -1; }
+    .profile-metrics-money { grid-template-columns:minmax(0,1fr); }
+    .profile-metrics-counts { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .profile-contact-grid { grid-template-columns:minmax(0,1fr); }
 }
 @container customer-profile (max-width:360px) {
