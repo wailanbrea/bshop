@@ -27,6 +27,26 @@ const form = ref({full_name:'',phone:'',email:'',address:'',notes:'',allow_reser
 const status = computed(() => target.value?.status === 'archived' ? 'active' : 'archived');
 const title = computed(() => modal.value === 'update' ? 'Editar cliente' : status.value === 'active' ? 'Reactivar cliente' : 'Archivar cliente');
 const canChange = computed(() => props.manage && !busy.value && !pending.value && Number.isInteger(props.customer?.lock_version));
+function formatOrderDate(iso: string | null) {
+    if (!iso) return 'Sin fecha';
+    const parsed = new Date(iso);
+    if (Number.isNaN(parsed.getTime())) return 'Sin fecha';
+    return parsed.toLocaleDateString('es-DO', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+function formatQty(raw: string) {
+    const num = Number(raw);
+    if (!Number.isFinite(num)) return raw;
+    return Number.isInteger(num) ? String(num) : num.toFixed(2).replace(/\.?0+$/, '');
+}
+function orderStatusLabel(statusValue: string) {
+    if (statusValue === 'fulfilled') return 'Entregado';
+    if (statusValue === 'confirmed') return 'Facturado';
+    if (statusValue === 'reserved') return 'Reserva activa';
+    return statusValue;
+}
+function hasPending(value: string) {
+    return Number(value) > 0;
+}
 function fill(customer:SalesCustomer) {
     target.value = {...customer};
     shippingAddress.value = customer.shipping_address ?? {};
@@ -139,6 +159,35 @@ onMounted(() => {
                     <div class="profile-section-heading"><h4>Apartados abiertos</h4><span class="profile-order-count">{{ summary.open_baskets.length }}</span></div>
                     <button v-for="basket in summary.open_baskets" :key="basket.id" type="button" class="profile-order" :aria-label="'Abrir apartado #' + basket.id" @click="emit('openOrder',basket.id)"><span class="order-icon" aria-hidden="true"><AppIcon name="bag" :size="20" /></span><span class="order-description"><strong>Apartado #{{ basket.id }}</strong><small>{{ basket.status === 'confirmed' ? 'Facturado' : basket.status === 'fulfilled' ? 'Entregado' : 'Reserva activa' }}</small></span><span class="order-total"><small>Total</small><strong>{{ amount(basket.total, summary.currency || currency || 'USD') }}</strong></span><AppIcon name="arrow" :size="18" /></button>
                 </section>
+                <section v-if="canSummary" class="profile-history" aria-label="Historial de compras del cliente">
+                    <div class="profile-section-heading">
+                        <h4>Historial de compras</h4>
+                        <span class="profile-order-count">{{ summary?.purchase_history?.length ?? 0 }}</span>
+                    </div>
+                    <p v-if="!summary" class="muted history-empty">Cargando historial de compras…</p>
+                    <p v-else-if="!summary.purchase_history?.length" class="muted history-empty">Este cliente aún no tiene compras registradas en esta sucursal.</p>
+                    <div v-else class="history-list">
+                        <button v-for="order in summary.purchase_history" :key="order.id" type="button" class="profile-order history-item" :aria-label="'Abrir pedido #' + order.id" @click="emit('openOrder', order.id)">
+                            <span class="order-icon" aria-hidden="true"><AppIcon name="bag" :size="20" /></span>
+                            <span class="order-description">
+                                <span class="history-top-row">
+                                    <strong>{{ order.invoice_number ? `Factura ${order.invoice_number}` : `Pedido #${order.id}` }}</strong>
+                                    <span class="history-status-pill" :class="`status-${order.status}`">{{ orderStatusLabel(order.status) }}</span>
+                                </span>
+                                <small>{{ formatOrderDate(order.created_at) }} · {{ order.item_count }} {{ order.item_count === 1 ? 'artículo' : 'artículos' }}</small>
+                                <small v-if="order.items_preview.length" class="history-items-preview">
+                                    {{ order.items_preview.map(i => `${formatQty(i.quantity)}× ${i.name}`).join(', ') }}<template v-if="order.item_count > order.items_preview.length"> +{{ order.item_count - order.items_preview.length }} más</template>
+                                </small>
+                            </span>
+                            <span class="order-total history-amounts">
+                                <strong class="history-total-amount">{{ amount(order.total, summary.currency || currency || 'USD') }}</strong>
+                                <small v-if="hasPending(order.pending_total)" class="history-due">Pendiente {{ amount(order.pending_total, summary.currency || currency || 'USD') }}</small>
+                                <small v-else class="history-paid">Pagado</small>
+                            </span>
+                            <AppIcon name="arrow" :size="18" />
+                        </button>
+                    </div>
+                </section>
             </div>
             <footer v-if="manage" class="profile-footer"><button type="button" class="profile-archive" :disabled="!canChange" @click="open('status',$event)"><AppIcon :name="customer.status === 'archived' ? 'refresh' : 'archive'" :size="18" />{{ customer.status === 'archived' ? 'Reactivar cliente' : 'Archivar cliente' }}</button></footer>
         </template>
@@ -233,6 +282,19 @@ onMounted(() => {
 .order-total small { color:#7a6d87; font-size:11px; }
 .order-total strong { color:#665674; font-size:14px; font-weight:650; overflow-wrap:anywhere; }
 .profile-order > svg { flex-shrink:0; }
+.history-empty { margin:0; padding:14px; border:1px dashed #e2dce9; border-radius:12px; font-size:13.5px; color:#776c85; background:#fbfafd; }
+.history-list { display:grid; gap:8px; max-height:360px; overflow-y:auto; padding-right:2px; }
+.history-item { margin-top:0; align-items:flex-start; }
+.history-top-row { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.history-status-pill { display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:650; background:#f2eefb; color:#5b3da8; white-space:nowrap; }
+.history-status-pill.status-fulfilled { background:#eefaf4; color:#23724b; }
+.history-status-pill.status-confirmed { background:#eef4ff; color:#2d56a8; }
+.history-status-pill.status-reserved { background:#fff7e8; color:#9a6318; }
+.history-items-preview { color:#6a607a; font-size:12px; line-height:1.4; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.history-amounts { flex-shrink:0; }
+.history-total-amount { white-space:nowrap; color:#312847; }
+.history-due { color:#9c6114; font-weight:600; white-space:nowrap; }
+.history-paid { color:#26734d; font-weight:600; white-space:nowrap; }
 .profile-footer { display:flex; align-items:center; justify-content:flex-end; border-top:1px solid #efedf5; padding:10px 24px; }
 .profile-archive { display:inline-flex; align-items:center; gap:8px; min-height:48px; padding:10px 12px; border:0; border-radius:10px; background:transparent; color:#86788c; font-size:13px; font-weight:550; }
 .profile-archive:hover { background:#f6f2f5; color:#825b71; }

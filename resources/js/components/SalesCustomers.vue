@@ -18,14 +18,14 @@ const componentId = useId(); const searchId = `${componentId}-customer-search`; 
 const journalKey = `bshop:pending-customer:${props.actorId}:${props.root}`;
 const filter = ref('active');
 const query = ref(''); const customers = ref<SalesCustomer[]>([]); const loading = ref(false); const error = ref('');
-const page = ref(1); const lastPage = ref(1); const total = ref(0); const summary = ref<CustomerSummary | null>(null);
+const page = ref(1); const lastPage = ref(1); const total = ref(0); const registeredTotal = ref<number | null>(null); const activeTotal = ref<number | null>(null); const archivedTotal = ref<number | null>(null); const summary = ref<CustomerSummary | null>(null);
 const listError = ref(''); const requestedPage = ref(1);
 const open = ref(false); const importOpen = ref(false); const importOpener = ref<HTMLElement | null>(null); const busy = ref(false); const fullName = ref(''); const phone = ref(''); const email = ref(''); const address = ref(''); const notes = ref(''); const opener = ref<HTMLElement | null>(null); const pending = ref<Record<string, unknown> | null>(null);
 let token = 0; let summaryToken = 0; let controller: AbortController | undefined; let timer: ReturnType<typeof setTimeout> | undefined;
 async function load(target = 1) {
     clearTimeout(timer); requestedPage.value = target;
     const version = ++token; controller?.abort(); controller = new AbortController(); loading.value = true; listError.value = '';
-    try { const result = await api.get(`${props.root}/customers`, { signal: controller.signal, params: { q: query.value, page: target, ...(props.allowArchived ? {status:filter.value} : {}) } }); if (version === token) { if (result.data.meta.current_page > result.data.meta.last_page) { await load(Math.max(1,result.data.meta.last_page)); return; } customers.value = result.data.data; total.value = result.data.meta.total; page.value = result.data.meta.current_page; lastPage.value = result.data.meta.last_page; } }
+    try { const result = await api.get(`${props.root}/customers`, { signal: controller.signal, params: { q: query.value, page: target, ...(props.allowArchived ? {status:filter.value} : {}) } }); if (version === token) { if (result.data.meta.current_page > result.data.meta.last_page) { await load(Math.max(1,result.data.meta.last_page)); return; } customers.value = result.data.data; total.value = result.data.meta.total; registeredTotal.value = typeof result.data.meta.registered_total === 'number' ? result.data.meta.registered_total : result.data.meta.total; activeTotal.value = typeof result.data.meta.active_total === 'number' ? result.data.meta.active_total : null; archivedTotal.value = typeof result.data.meta.archived_total === 'number' ? result.data.meta.archived_total : null; page.value = result.data.meta.current_page; lastPage.value = result.data.meta.last_page; } }
     catch (e) { if (version === token && !axios.isCancel(e)) listError.value = errorMessage(e); }
     finally { if (version === token) loading.value = false; }
 }
@@ -65,7 +65,9 @@ onUnmounted(() => { window.removeEventListener('bshop:customer-changed',customer
         <div class="directory-heading">
             <div class="directory-title-group">
                 <h2>{{ allowArchived ? 'Directorio' : 'Seleccionar cliente' }}</h2>
-                <span v-if="allowArchived" class="directory-count">{{ total }}</span>
+                <span v-if="allowArchived" class="directory-count">{{ registeredTotal ?? total }} registrados</span>
+                <span v-if="allowArchived && archivedTotal && archivedTotal > 0" class="directory-subcount">{{ activeTotal }} activos · {{ archivedTotal }} archivados</span>
+                <span v-if="allowArchived && query.trim()" class="directory-subcount">{{ total }} encontrados</span>
             </div>
             <div v-if="manage && allowArchived" class="directory-actions">
                 <button type="button" class="button primary" :disabled="busy || !!pending" @click="newCustomer">+ Nuevo cliente</button>
@@ -123,9 +125,10 @@ onUnmounted(() => { window.removeEventListener('bshop:customer-changed',customer
 <style scoped>
 .customer-directory { background:white; border:1px solid #e7e3f1; border-radius:20px; padding:20px; box-shadow:0 6px 24px #29204604; min-width:0; }
 .directory-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:16px; }
-.directory-title-group { display:flex; align-items:center; gap:10px; min-width:0; }
+.directory-title-group { display:flex; align-items:center; flex-wrap:wrap; gap:8px 10px; min-width:0; }
 .customer-directory .directory-heading h2 { font-size:18px; margin:0; font-weight:700; color:#3d3253; }
-.directory-count { display:inline-flex; align-items:center; justify-content:center; min-width:28px; height:28px; padding:0 8px; color:#6d4db5; background:#f3effa; border-radius:8px; font-size:12px; font-weight:650; }
+.directory-count { display:inline-flex; align-items:center; justify-content:center; min-height:28px; padding:0 10px; color:#5734a8; background:#f0eafc; border:1px solid #dfd3f7; border-radius:999px; font-size:12.5px; font-weight:700; white-space:nowrap; }
+.directory-subcount { display:inline-flex; align-items:center; min-height:26px; padding:0 9px; color:#6d6380; background:#f7f5fb; border-radius:999px; font-size:12px; font-weight:550; white-space:nowrap; }
 .directory-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .directory-actions .button { min-height:44px; padding:10px 16px; font-size:14px; white-space:nowrap; }
 .customer-action-stack { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:10px 0 12px; }

@@ -172,13 +172,15 @@ class SalesController extends Controller
             return DB::transaction(fn () => $this->summary($request, $context, $service));
         }
         $customer = Customer::where('store_id', $context->store()->id)->findOrFail($request->route('customer'));
-        $orders = SalesOrder::where('store_id', $context->store()->id)->where('customer_id', $customer->id)->where('status', '!=', 'cancelled')->orderByDesc('id')->get();
+        $orders = SalesOrder::where('store_id', $context->store()->id)->where('customer_id', $customer->id)->where('status', '!=', 'cancelled')->with('items:id,order_id,product_name_snapshot,quantity,line_total')->orderByDesc('id')->get();
         $due = '0.0000';
         $positions = [];
+        $invoices = [];
         $credit = '0.0000';
         $refunded = '0.0000';
         foreach ($orders as $order) {
             $invoice = OrderInvoice::query($order->id)->first();
+            $invoices[$order->id] = $invoice?->invoice_number;
             $position = OrderSettlement::position($order, $invoice?->id);
             $positions[$order->id] = $position;
             $due = bcadd($due, $position['pending_total'], 4);
@@ -188,7 +190,23 @@ class SalesController extends Controller
 
         $invoiced = DB::table('invoice_orders')->whereIn('order_id', $orders->pluck('id'))->pluck('order_id')->all();
         $open = $orders->filter(fn ($order) => in_array($order->status, ['reserved', 'confirmed'], true) || ($order->status === 'fulfilled' && ! in_array($order->id, $invoiced, true)));
+        $purchaseHistory = $orders->take(50)->map(fn ($o) => [
+            'id' => $o->id,
+            'order_kind' => $o->order_kind,
+            'status' => $o->status,
+            'created_at' => $o->created_at?->toIso8601String(),
+            'invoice_number' => $invoices[$o->id] ?? null,
+            'total' => $positions[$o->id]['net_total'],
+            'paid_total' => $positions[$o->id]['paid_total'] ?? '0.0000',
+            'pending_total' => $positions[$o->id]['pending_total'],
+            'item_count' => $o->items->count(),
+            'items_preview' => $o->items->take(3)->map(fn ($item) => [
+                'name' => $item->product_name_snapshot,
+                'quantity' => $item->quantity,
+                'line_total' => $item->line_total,
+            ])->values(),
+        ])->values();
 
-        return response()->json(['data' => ['customer' => $customer, 'currency' => BusinessProfile::current()->default_currency, 'credit_available' => $credit, 'refunded_total' => $refunded, 'pending_returns' => DB::table('sales_returns')->where('store_id', $context->store()->id)->where('customer_id', $customer->id)->where('status', 'received')->count(), 'pending_total' => $due, 'purchase_count' => $orders->whereIn('status', ['fulfilled', 'confirmed'])->count(), 'last_purchase_at' => $orders->firstWhere('status', 'fulfilled')?->created_at?->toIso8601String(), 'open_baskets' => $open->map(fn ($o) => ['id' => $o->id, 'status' => $o->status, 'total' => $positions[$o->id]['net_total']])->values()]]);
+        return response()->json(['data' => ['customer' => $customer, 'currency' => BusinessProfile::current()->default_currency, 'credit_available' => $credit, 'refunded_total' => $refunded, 'pending_returns' => DB::table('sales_returns')->where('store_id', $context->store()->id)->where('customer_id', $customer->id)->where('status', 'received')->count(), 'pending_total' => $due, 'purchase_count' => $orders->whereIn('status', ['fulfilled', 'confirmed'])->count(), 'last_purchase_at' => $orders->firstWhere('status', 'fulfilled')?->created_at?->toIso8601String(), 'open_baskets' => $open->map(fn ($o) => ['id' => $o->id, 'status' => $o->status, 'total' => $positions[$o->id]['net_total']])->values(), 'purchase_history' => $purchaseHistory]]);
     }
 }

@@ -79,7 +79,12 @@ class CustomerController extends Controller
     public function index(Request $request, StoreContext $context)
     {
         $data = $request->validate(['q' => ['nullable', 'string', 'max:120'], 'page' => ['nullable', 'integer', 'min:1'], 'status' => ['nullable', 'in:active,archived,all']]);
-        $query = Customer::query()->where('store_id', $context->store()->id);
+        $storeBase = Customer::query()->where('store_id', $context->store()->id);
+        $registeredTotal = (clone $storeBase)->count();
+        $activeTotal = (clone $storeBase)->where('status', 'active')->count();
+        $archivedTotal = $registeredTotal - $activeTotal;
+
+        $query = clone $storeBase;
         if (($data['status'] ?? 'active') !== 'all') {
             $query->where('status', $data['status'] ?? 'active');
         }
@@ -89,7 +94,17 @@ class CustomerController extends Controller
         }
         $page = $query->orderBy('full_name')->paginate(15);
 
-        return response()->json(['data' => $page->items(), 'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'total' => $page->total()]]);
+        return response()->json([
+            'data' => $page->items(),
+            'meta' => [
+                'current_page' => $page->currentPage(),
+                'last_page' => $page->lastPage(),
+                'total' => $page->total(),
+                'registered_total' => $registeredTotal,
+                'active_total' => $activeTotal,
+                'archived_total' => $archivedTotal,
+            ],
+        ]);
     }
 
     public function create(Request $request, StoreContext $context, IdempotentAction $idempotency, AuditTrailService $audit)
