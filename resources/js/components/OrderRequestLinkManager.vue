@@ -36,6 +36,12 @@ const openOrders = ref<OpenOrder[]>([]);
 const hours = ref('24');
 const shipping = ref('0');
 const query = ref('');
+const categoryId = ref<number | ''>('');
+const brandId = ref<number | ''>('');
+const sort = ref<'newest' | 'name' | 'price_asc' | 'price_desc'>('newest');
+const inStockOnly = ref(false);
+const categories = ref<{ id: number; name: string; is_active: boolean }[]>([]);
+const brands = ref<{ id: number; name: string; is_active: boolean }[]>([]);
 const products = ref<SalesProduct[]>([]);
 const page = ref(1);
 const lastPage = ref(1);
@@ -52,6 +58,11 @@ const wsSent = ref('');
 
 const endpoint = computed(() => `${props.root}/order-request-links`);
 const selectedIdSet = computed(() => new Set(selected.value.map(v => v.id)));
+const storeIdFromRoot = computed(() => {
+    const match = props.root.match(/\/stores\/(\d+)/);
+    return match ? Number(match[1]) : undefined;
+});
+const hasActiveFilters = computed(() => Boolean(query.value.trim() || categoryId.value !== '' || brandId.value !== '' || inStockOnly.value || sort.value !== 'newest'));
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let token = 0;
@@ -82,6 +93,18 @@ function variantLabel(variant: SalesVariant): string {
     return attrs || variant.sku;
 }
 
+async function loadCatalogOptions() {
+    try {
+        const params = storeIdFromRoot.value ? { store_id: storeIdFromRoot.value, used_only: 1 } : undefined;
+        const res = await api.get('/business/catalog/options', { params });
+        const data = res.data?.data;
+        categories.value = Array.isArray(data?.categories) ? data.categories.filter((c: { is_active: boolean }) => Boolean(c.is_active)) : [];
+        brands.value = Array.isArray(data?.brands) ? data.brands.filter((b: { is_active: boolean }) => Boolean(b.is_active)) : [];
+    } catch {
+        // Non-fatal if role cannot read catalog options
+    }
+}
+
 async function search(targetPage = 1) {
     const current = ++token;
     if (!warehouse.value) {
@@ -94,6 +117,10 @@ async function search(targetPage = 1) {
             params: {
                 warehouse_id: Number(warehouse.value),
                 q: query.value.trim() || undefined,
+                category_id: categoryId.value !== '' ? Number(categoryId.value) : undefined,
+                brand_id: brandId.value !== '' ? Number(brandId.value) : undefined,
+                in_stock: inStockOnly.value ? 1 : undefined,
+                sort: sort.value,
                 page: targetPage,
             },
         });
@@ -110,6 +137,33 @@ async function search(targetPage = 1) {
     }
 }
 
+function clearFilters() {
+    query.value = '';
+    categoryId.value = '';
+    brandId.value = '';
+    inStockOnly.value = false;
+    sort.value = 'newest';
+}
+
+function selectCurrentPage() {
+    if (busy.value || pending.value || !props.customerActive) return;
+    const next = [...selected.value];
+    const seen = new Set(next.map(v => v.id));
+    for (const product of products.value) {
+        const eligible = product.variants.filter(v => !isOutOfStock(product, v));
+        const list = eligible.length ? eligible : product.variants;
+        for (const v of list) {
+            if (next.length >= MAX_VARIANTS) break;
+            if (!seen.has(v.id)) {
+                seen.add(v.id);
+                next.push({ id: v.id, name: `${product.name} · ${variantLabel(v)}` });
+            }
+        }
+        if (next.length >= MAX_VARIANTS) break;
+    }
+    selected.value = next;
+}
+
 async function loadInitial() {
     busy.value = true;
     error.value = '';
@@ -117,6 +171,7 @@ async function loadInitial() {
         const [list, locations] = await Promise.all([
             api.get(endpoint.value, { params: { customer_id: props.customerId } }),
             api.get(`${props.root}/warehouses`),
+            loadCatalogOptions(),
         ]);
         links.value = Array.isArray(list.data?.data) ? list.data.data : [];
         openOrders.value = Array.isArray(list.data?.open_orders) ? list.data.open_orders : [];
@@ -141,6 +196,12 @@ watch(query, () => {
     clearTimeout(timer);
     ++token;
     timer = setTimeout(() => search(1), 220);
+});
+
+watch([categoryId, brandId, sort, inStockOnly], () => {
+    if (warehouse.value) {
+        search(1);
+    }
 });
 
 watch(warehouse, () => {
@@ -362,10 +423,6 @@ onUnmounted(() => {
                     Envío acordado
                     <input v-model="shipping" inputmode="decimal" maxlength="20" />
                 </label>
-                <label>
-                    Buscar variantes para autorizar
-                    <input v-model="query" type="search" maxlength="120" placeholder="Nombre, categoría o SKU…" />
-                </label>
             </fieldset>
 
             <!-- Selection summary & primary action -->
@@ -400,6 +457,62 @@ onUnmounted(() => {
                     >×</button>
                 </li>
             </ul>
+
+            <!-- Catalog filters -->
+            <section class="rlm-filters" aria-label="Filtros del catálogo">
+                <div v-if="categories.length" class="rlm-category-pills" role="group" aria-label="Categorías">
+                    <button
+                        type="button"
+                        class="button rlm-pill"
+                        :class="categoryId === '' ? 'primary' : 'secondary'"
+                        :aria-pressed="categoryId === ''"
+                        @click="categoryId = ''"
+                    >Todas</button>
+                    <button
+                        v-for="cat in categories"
+                        :key="cat.id"
+                        type="button"
+                        class="button rlm-pill"
+                        :class="categoryId === cat.id ? 'primary' : 'secondary'"
+                        :aria-pressed="categoryId === cat.id"
+                        @click="categoryId = cat.id"
+                    >{{ cat.name }}</button>
+                </div>
+                <div class="rlm-filter-row">
+                    <label>
+                        Buscar en catálogo
+                        <input v-model="query" type="search" maxlength="120" placeholder="Nombre, categoría, marca o SKU…" />
+                    </label>
+                    <label v-if="brands.length">
+                        Marca
+                        <select v-model="brandId">
+                            <option value="">Todas las marcas</option>
+                            <option v-for="b in brands" :key="b.id" :value="b.id">{{ b.name }}</option>
+                        </select>
+                    </label>
+                    <label>
+                        Ordenar
+                        <select v-model="sort">
+                            <option value="newest">Más recientes</option>
+                            <option value="name">Nombre (A–Z)</option>
+                            <option value="price_asc">Menor precio</option>
+                            <option value="price_desc">Mayor precio</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="rlm-filter-toggles">
+                    <label class="rlm-checkbox">
+                        <input v-model="inStockOnly" type="checkbox" />
+                        <span>Solo con stock disponible</span>
+                    </label>
+                    <div class="rlm-filter-actions">
+                        <button v-if="hasActiveFilters" type="button" class="text-button" @click="clearFilters">Limpiar filtros</button>
+                        <button v-if="products.length" type="button" class="text-button" :disabled="busy || !!pending || !customerActive" @click="selectCurrentPage">
+                            Seleccionar esta página
+                        </button>
+                    </div>
+                </div>
+            </section>
 
             <!-- Product & variant picker -->
             <section aria-label="Variantes autorizables" class="rlm-catalog">
@@ -548,10 +661,6 @@ onUnmounted(() => {
                         Envío acordado
                         <input v-model="shipping" inputmode="decimal" maxlength="20" />
                     </label>
-                    <label>
-                        Buscar variantes para autorizar
-                        <input v-model="query" type="search" maxlength="120" placeholder="Nombre, categoría o SKU…" />
-                    </label>
                 </fieldset>
 
                 <section class="rlm-selection-bar" aria-label="Variantes seleccionadas">
@@ -585,6 +694,61 @@ onUnmounted(() => {
                         >×</button>
                     </li>
                 </ul>
+
+                <section class="rlm-filters" aria-label="Filtros del catálogo">
+                    <div v-if="categories.length" class="rlm-category-pills" role="group" aria-label="Categorías">
+                        <button
+                            type="button"
+                            class="button rlm-pill"
+                            :class="categoryId === '' ? 'primary' : 'secondary'"
+                            :aria-pressed="categoryId === ''"
+                            @click="categoryId = ''"
+                        >Todas</button>
+                        <button
+                            v-for="cat in categories"
+                            :key="cat.id"
+                            type="button"
+                            class="button rlm-pill"
+                            :class="categoryId === cat.id ? 'primary' : 'secondary'"
+                            :aria-pressed="categoryId === cat.id"
+                            @click="categoryId = cat.id"
+                        >{{ cat.name }}</button>
+                    </div>
+                    <div class="rlm-filter-row">
+                        <label>
+                            Buscar en catálogo
+                            <input v-model="query" type="search" maxlength="120" placeholder="Nombre, categoría, marca o SKU…" />
+                        </label>
+                        <label v-if="brands.length">
+                            Marca
+                            <select v-model="brandId">
+                                <option value="">Todas las marcas</option>
+                                <option v-for="b in brands" :key="b.id" :value="b.id">{{ b.name }}</option>
+                            </select>
+                        </label>
+                        <label>
+                            Ordenar
+                            <select v-model="sort">
+                                <option value="newest">Más recientes</option>
+                                <option value="name">Nombre (A–Z)</option>
+                                <option value="price_asc">Menor precio</option>
+                                <option value="price_desc">Mayor precio</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div class="rlm-filter-toggles">
+                        <label class="rlm-checkbox">
+                            <input v-model="inStockOnly" type="checkbox" />
+                            <span>Solo con stock disponible</span>
+                        </label>
+                        <div class="rlm-filter-actions">
+                            <button v-if="hasActiveFilters" type="button" class="text-button" @click="clearFilters">Limpiar filtros</button>
+                            <button v-if="products.length" type="button" class="text-button" :disabled="busy || !!pending || !customerActive" @click="selectCurrentPage">
+                                Seleccionar esta página
+                            </button>
+                        </div>
+                    </div>
+                </section>
 
                 <section aria-label="Variantes autorizables" class="rlm-catalog">
                     <p v-if="busy || catalogLoading" class="muted" role="status">Cargando catálogo…</p>
@@ -679,9 +843,18 @@ onUnmounted(() => {
 .rlm-badge.is-active { background: #e8f8f0; color: #1f6b47; border: 1px solid #c3ead7; }
 .rlm-url-label { display: grid; gap: 6px; margin: 0; }
 .rlm-generated-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.rlm-config { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; border: 0; padding: 0; margin: 0; }
+.rlm-config { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; border: 0; padding: 0; margin: 0; }
 .rlm-config label { display: grid; gap: 6px; margin: 0; min-width: 0; font-size: 13px; color: #4d4264; }
 .rlm-span-2 { grid-column: 1 / -1; }
+.rlm-filters { display: grid; gap: 10px; padding: 12px 14px; border-radius: 12px; background: #faf9fd; border: 1px solid #e7e1f4; }
+.rlm-category-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.rlm-pill { min-height: 36px; padding: 6px 12px; font-size: 13px; border-radius: 999px; }
+.rlm-filter-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.rlm-filter-row label { display: grid; gap: 5px; margin: 0; min-width: 0; font-size: 12.5px; color: #55486e; }
+.rlm-filter-toggles { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.rlm-checkbox { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #3d3253; cursor: pointer; margin: 0; }
+.rlm-checkbox input[type="checkbox"] { width: 18px; height: 18px; accent-color: #6435ed; flex-shrink: 0; }
+.rlm-filter-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .rlm-selection-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-radius: 12px; background: #faf8ff; border: 1px solid #e5dff5; }
 .rlm-selection-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; }
 .rlm-chips { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 0; max-height: 120px; overflow-y: auto; }
@@ -715,6 +888,6 @@ onUnmounted(() => {
 .rlm-recent-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px; border: 1px solid #e7e2f2; background: #fff; }
 .rlm-recent-info { display: grid; gap: 2px; }
 @media (max-width: 760px) {
-    .rlm-config, .rlm-product-grid { grid-template-columns: minmax(0, 1fr); }
+    .rlm-config, .rlm-filter-row, .rlm-product-grid { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

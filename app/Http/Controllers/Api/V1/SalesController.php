@@ -49,17 +49,56 @@ class SalesController extends Controller
 
     public function catalog(Request $request, StoreContext $context)
     {
-        $data = $request->validate(['warehouse_id' => ['required', 'integer'], 'q' => ['nullable', 'string', 'max:120'], 'category_id' => ['nullable', 'integer'], 'page' => ['nullable', 'integer', 'min:1'], 'sort' => ['nullable', 'in:newest,name']]);
+        $data = $request->validate([
+            'warehouse_id' => ['required', 'integer'],
+            'q' => ['nullable', 'string', 'max:120'],
+            'category_id' => ['nullable', 'integer'],
+            'brand_id' => ['nullable', 'integer'],
+            'in_stock' => ['nullable', 'boolean'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'sort' => ['nullable', 'in:newest,name,price_asc,price_desc'],
+        ]);
         $warehouse = Warehouse::where('store_id', $context->store()->id)->where('is_active', true)->findOrFail($data['warehouse_id']);
         $query = Product::with(['category', 'images.asset.renditions', 'variants' => fn ($q) => $q->where('is_active', true)->with('attributeValues.attribute')->orderBy('id')])->where('store_id', $context->store()->id)->where('status', 'active')->whereHas('variants', fn ($q) => $q->where('is_active', true));
         if (! empty($data['category_id'])) {
             $query->where('category_id', $data['category_id']);
         }
+        if (! empty($data['brand_id'])) {
+            $query->where('brand_id', $data['brand_id']);
+        }
+        if (! empty($data['in_stock'])) {
+            $query->where(fn ($q) => $q
+                ->where('track_stock', false)
+                ->orWhereHas('variants', fn ($v) => $v
+                    ->where('is_active', true)
+                    ->whereExists(fn ($sb) => $sb
+                        ->selectRaw('1')
+                        ->from('stock_balances')
+                        ->whereColumn('stock_balances.variant_id', 'product_variants.id')
+                        ->where('stock_balances.warehouse_id', $warehouse->id)
+                        ->whereRaw('(stock_balances.on_hand - stock_balances.reserved) > 0'))));
+        }
         if (! empty($data['q'])) {
             $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], trim($data['q'])).'%';
-            $query->where(fn ($q) => $q->whereRaw("name LIKE ? ESCAPE '!'", [$pattern])->orWhereHas('category', fn ($c) => $c->whereRaw("name LIKE ? ESCAPE '!'", [$pattern]))->orWhereHas('variants', fn ($v) => $v->where('is_active', true)->where(fn ($codes) => $codes->whereRaw("sku LIKE ? ESCAPE '!'", [$pattern])->orWhereRaw("barcode LIKE ? ESCAPE '!'", [$pattern]))));
+            $query->where(fn ($q) => $q->whereRaw("name LIKE ? ESCAPE '!'", [$pattern])->orWhereHas('category', fn ($c) => $c->whereRaw("name LIKE ? ESCAPE '!'", [$pattern]))->orWhereHas('brand', fn ($b) => $b->whereRaw("name LIKE ? ESCAPE '!'", [$pattern]))->orWhereHas('variants', fn ($v) => $v->where('is_active', true)->where(fn ($codes) => $codes->whereRaw("sku LIKE ? ESCAPE '!'", [$pattern])->orWhereRaw("barcode LIKE ? ESCAPE '!'", [$pattern]))));
         }
-        $page = ($data['sort'] ?? 'newest') === 'name' ? $query->orderBy('name')->paginate(24) : $query->orderByDesc('id')->paginate(24);
+        $sort = $data['sort'] ?? 'newest';
+        $page = match ($sort) {
+            'name' => $query->orderBy('name')->paginate(24),
+            'price_asc' => $query->orderBy(
+                DB::table('product_variants')
+                    ->selectRaw('MIN(sale_price)')
+                    ->whereColumn('product_variants.product_id', 'products.id')
+                    ->where('is_active', true)
+            )->orderBy('id')->paginate(24),
+            'price_desc' => $query->orderByDesc(
+                DB::table('product_variants')
+                    ->selectRaw('MAX(sale_price)')
+                    ->whereColumn('product_variants.product_id', 'products.id')
+                    ->where('is_active', true)
+            )->orderByDesc('id')->paginate(24),
+            default => $query->orderByDesc('id')->paginate(24),
+        };
         $balances = DB::table('stock_balances')->where('warehouse_id', $warehouse->id)->whereIn('variant_id', $page->getCollection()->flatMap(fn ($p) => $p->variants->pluck('id')))->get()->keyBy('variant_id');
         $products = $page->getCollection()->map(function ($product) use ($balances, $request) {
             $primary = $product->images->firstWhere('is_primary', true);
