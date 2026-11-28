@@ -33,7 +33,7 @@ final class OrderRequestLinks
     {
         $data = Validator::make($input, ['request_key' => ['required', 'uuid'], 'customer_id' => ['required', 'integer'], 'warehouse_id' => ['required', 'integer'],
             'target_order_id' => ['nullable', 'integer', 'min:1'],
-            'variant_ids' => ['required', 'array', 'list', 'min:1', 'max:50'], 'variant_ids.*' => ['required', 'integer', 'distinct', 'min:1'],
+            'variant_ids' => ['required', 'array', 'list', 'min:1', 'max:200'], 'variant_ids.*' => ['required', 'integer', 'distinct', 'min:1'],
             'hours' => ['required', 'integer', 'in:1,24,72,168'], 'shipping' => ['required', new DecimalAmount]])->validate();
         $key = strtolower($data['request_key']);
         unset($data['request_key']);

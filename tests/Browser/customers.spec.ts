@@ -83,11 +83,9 @@ test('customer view menu opens the generated customer link without confirming a 
     await expect(page.getByRole('heading',{name:'Vista del cliente'}).first()).toBeVisible();
     await page.getByRole('button',{name:/María QA/}).click();
     await expect(page.getByText(/se crea un apartado en el sistema/)).toBeVisible();
-    await page.getByRole('button',{name:'Enlace para nuevo pedido',exact:true}).click();
-    const dialog=page.getByRole('dialog',{name:'Enlace para nuevo pedido'});
-    await dialog.getByRole('button',{name:/REQUEST-QA/}).click();
-    await dialog.getByRole('button',{name:'Generar enlace de pedido'}).click();
-    const link=dialog.getByRole('link',{name:'Abrir vista del cliente'});
+    await page.getByRole('button',{name:/REQUEST-QA/}).click();
+    await page.getByRole('button',{name:'Generar enlace de pedido'}).click();
+    const link=page.getByRole('link',{name:'Abrir vista del cliente'});
     await expect(link).toHaveAttribute('href',new RegExp('/s/c{64}$'));
     await expect(link).toHaveAttribute('target','_blank');
     expect(posts).toHaveLength(1);
