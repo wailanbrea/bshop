@@ -10,6 +10,7 @@ use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class CustomerController extends Controller
 {
@@ -168,15 +169,21 @@ class CustomerController extends Controller
     {
         $data = $request->validate([
             'default_country_code' => ['nullable', 'string', 'regex:/^\+[1-9][0-9]{0,3}$/D'],
+            'enrich_existing' => ['sometimes', 'boolean'],
             'contacts' => ['required', 'array', 'min:1', 'max:500'],
             'contacts.*.full_name' => ['required', 'string', 'max:180'],
             'contacts.*.phone' => ['nullable', 'string', 'max:40'],
             'contacts.*.email' => ['nullable', 'email', 'max:190'],
+            'contacts.*.address' => ['nullable', 'string', 'max:255'],
+            'contacts.*.shipping_address' => ['nullable', 'array:line1,line2,city,state,postal_code,country'],
+            'contacts.*.shipping_address.*' => ['nullable', 'string', 'max:120'],
+            'contacts.*.preferred_contact' => ['nullable', 'in:whatsapp,email,sms'],
             'contacts.*.notes' => ['nullable', 'string', 'max:4000'],
         ]);
 
         $storeId = $context->store()->id;
         $defaultCode = $data['default_country_code'] ?? '+1';
+        $enrichExisting = (bool) ($data['enrich_existing'] ?? true);
 
         $normalizePhone = function (?string $raw) use ($defaultCode): ?string {
             if ($raw === null || trim($raw) === '') {
@@ -201,36 +208,177 @@ class CustomerController extends Controller
             return $defaultCode.$digits;
         };
 
-        $summary = DB::transaction(function () use ($data, $storeId, $normalizePhone, $audit, $request, $context) {
+        $normalizeName = function (string $raw): string {
+            $clean = preg_replace('/\s+/u', ' ', trim($raw)) ?? trim($raw);
+            $clean = trim($clean, " \t\n\r\0\x0B.,;:-?");
+
+            return Str::ascii(mb_strtolower($clean));
+        };
+
+        $shippingKeys = ['line1', 'line2', 'city', 'state', 'postal_code', 'country'];
+
+        $cleanShipping = function (?array $raw) use ($shippingKeys): array {
+            if (! is_array($raw)) {
+                return [];
+            }
+            $out = [];
+            foreach ($shippingKeys as $key) {
+                $val = isset($raw[$key]) ? trim((string) $raw[$key]) : '';
+                if ($val !== '') {
+                    $out[$key] = mb_substr($val, 0, 120);
+                }
+            }
+
+            return $out;
+        };
+
+        $formatAddress = function (array $shipping): ?string {
+            if (empty($shipping)) {
+                return null;
+            }
+            $stateZip = trim(($shipping['state'] ?? '').' '.($shipping['postal_code'] ?? ''));
+            $parts = array_values(array_filter([
+                $shipping['line1'] ?? null,
+                $shipping['line2'] ?? null,
+                $shipping['city'] ?? null,
+                $stateZip !== '' ? $stateZip : null,
+                $shipping['country'] ?? null,
+            ], fn ($v) => $v !== null && $v !== ''));
+
+            if (empty($parts)) {
+                return null;
+            }
+
+            return mb_substr(implode(', ', $parts), 0, 255);
+        };
+
+        $summary = DB::transaction(function () use ($data, $storeId, $enrichExisting, $normalizePhone, $normalizeName, $shippingKeys, $cleanShipping, $formatAddress, $audit, $request, $context) {
             abort_unless(User::whereKey($request->user()->id)->sharedLock()->firstOrFail()->permits('customers.manage'), 403);
             abort_unless(DB::table('store_user')->where('user_id', $request->user()->id)->where('store_id', $storeId)->sharedLock()->first(), 404);
 
-            $existing = Customer::where('store_id', $storeId)->get(['id', 'full_name', 'phone']);
-            $existingPhones = [];
-            $existingNames = [];
+            $existing = Customer::where('store_id', $storeId)->get();
+            /** @var array<string, Customer> $byPhone */
+            $byPhone = [];
+            /** @var array<string, Customer> $byEmail */
+            $byEmail = [];
+            /** @var array<string, Customer> $byName */
+            $byName = [];
+
             foreach ($existing as $c) {
                 $digits = preg_replace('/\D+/', '', (string) $c->phone);
-                if ($digits !== '') {
-                    $existingPhones[$digits] = true;
+                if (strlen($digits) >= 7 && ! isset($byPhone[$digits])) {
+                    $byPhone[$digits] = $c;
                 }
-                $existingNames[mb_strtolower(trim($c->full_name)).'|'.$digits] = true;
+                $emailKey = mb_strtolower(trim((string) $c->email));
+                if ($emailKey !== '' && ! isset($byEmail[$emailKey])) {
+                    $byEmail[$emailKey] = $c;
+                }
+                $nameKey = $normalizeName((string) $c->full_name);
+                if ($nameKey !== '' && ! isset($byName[$nameKey])) {
+                    $byName[$nameKey] = $c;
+                }
             }
 
             $created = [];
+            $updatedCount = 0;
             $skipped = 0;
 
             foreach ($data['contacts'] as $row) {
                 $name = trim($row['full_name']);
-                if ($name === '') {
+                $nameKey = $normalizeName($name);
+                if ($name === '' || $nameKey === '') {
                     $skipped++;
                     continue;
                 }
+
                 $phone = $normalizePhone($row['phone'] ?? null);
                 $digits = preg_replace('/\D+/', '', (string) $phone);
-                $nameKey = mb_strtolower($name).'|'.$digits;
+                $email = ! empty($row['email']) ? trim($row['email']) : null;
+                $emailKey = $email !== null ? mb_strtolower($email) : '';
+                $shipping = $cleanShipping($row['shipping_address'] ?? null);
+                $address = ! empty($row['address']) ? mb_substr(trim($row['address']), 0, 255) : $formatAddress($shipping);
+                $preferredContact = $row['preferred_contact'] ?? null;
+                $notes = ! empty($row['notes']) ? mb_substr(trim($row['notes']), 0, 4000) : null;
 
-                if (($digits !== '' && isset($existingPhones[$digits])) || isset($existingNames[$nameKey])) {
-                    $skipped++;
+                $match = null;
+                if (strlen($digits) >= 7 && isset($byPhone[$digits])) {
+                    $match = $byPhone[$digits];
+                } elseif ($emailKey !== '' && isset($byEmail[$emailKey])) {
+                    $match = $byEmail[$emailKey];
+                } elseif (isset($byName[$nameKey])) {
+                    $match = $byName[$nameKey];
+                }
+
+                if ($match !== null) {
+                    if (! $enrichExisting) {
+                        $skipped++;
+                        continue;
+                    }
+
+                    $dirty = false;
+
+                    if (trim((string) $match->phone) === '' && $phone !== null) {
+                        $match->phone = $phone;
+                        if (strlen($digits) >= 7) {
+                            $byPhone[$digits] = $match;
+                        }
+                        $dirty = true;
+                    }
+
+                    if (trim((string) $match->email) === '' && $email !== null) {
+                        $match->email = $email;
+                        if ($emailKey !== '') {
+                            $byEmail[$emailKey] = $match;
+                        }
+                        $dirty = true;
+                    }
+
+                    if (! empty($shipping)) {
+                        $currentShipping = is_array($match->shipping_address) ? $match->shipping_address : [];
+                        $mergedShipping = $currentShipping;
+                        $shippingChanged = false;
+                        foreach ($shippingKeys as $k) {
+                            $currentVal = trim((string) ($currentShipping[$k] ?? ''));
+                            if ($currentVal === '' && isset($shipping[$k])) {
+                                $mergedShipping[$k] = $shipping[$k];
+                                $shippingChanged = true;
+                            }
+                        }
+                        if ($shippingChanged) {
+                            $match->shipping_address = $mergedShipping;
+                            $dirty = true;
+                        }
+                    }
+
+                    if (trim((string) $match->address) === '' && $address !== null) {
+                        $match->address = $address;
+                        $dirty = true;
+                    }
+
+                    if (trim((string) $match->preferred_contact) === '' && $preferredContact !== null) {
+                        $match->preferred_contact = $preferredContact;
+                        $dirty = true;
+                    }
+
+                    if ($notes !== null) {
+                        $existingNotes = trim((string) $match->notes);
+                        if ($existingNotes === '') {
+                            $match->notes = $notes;
+                            $dirty = true;
+                        } elseif (mb_stripos($existingNotes, $notes) === false) {
+                            $match->notes = mb_substr($existingNotes."\n".$notes, 0, 4000);
+                            $dirty = true;
+                        }
+                    }
+
+                    if ($dirty) {
+                        $match->lock_version = ((int) $match->lock_version) + 1;
+                        $match->save();
+                        $updatedCount++;
+                    } else {
+                        $skipped++;
+                    }
+
                     continue;
                 }
 
@@ -238,22 +386,35 @@ class CustomerController extends Controller
                     'store_id' => $storeId,
                     'full_name' => $name,
                     'phone' => $phone,
-                    'email' => ! empty($row['email']) ? trim($row['email']) : null,
-                    'notes' => ! empty($row['notes']) ? trim($row['notes']) : 'Importado desde contactos de WhatsApp',
+                    'email' => $email,
+                    'address' => $address,
+                    'shipping_address' => ! empty($shipping) ? $shipping : null,
+                    'preferred_contact' => $preferredContact,
+                    'notes' => $notes ?? 'Importado desde contactos',
                 ]);
-                if ($digits !== '') {
-                    $existingPhones[$digits] = true;
+
+                if (strlen($digits) >= 7) {
+                    $byPhone[$digits] = $customer;
                 }
-                $existingNames[$nameKey] = true;
+                if ($emailKey !== '') {
+                    $byEmail[$emailKey] = $customer;
+                }
+                $byName[$nameKey] = $customer;
                 $created[] = $customer->toArray();
             }
 
-            if (count($created) > 0) {
-                $audit->record('customer.batch_imported', $context->store(), after: ['store_id' => $storeId, 'created' => count($created), 'skipped' => $skipped], actor: $request->user());
+            if (count($created) > 0 || $updatedCount > 0) {
+                $audit->record('customer.batch_imported', $context->store(), after: [
+                    'store_id' => $storeId,
+                    'created' => count($created),
+                    'updated' => $updatedCount,
+                    'skipped' => $skipped,
+                ], actor: $request->user());
             }
 
             return [
                 'created_count' => count($created),
+                'updated_count' => $updatedCount,
                 'skipped_count' => $skipped,
                 'total_submitted' => count($data['contacts']),
                 'customers' => array_slice($created, 0, 20),

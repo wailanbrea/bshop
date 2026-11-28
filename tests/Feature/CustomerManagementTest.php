@@ -138,4 +138,63 @@ class CustomerManagementTest extends TestCase
         $this->assertSame(1, $this->customer->fresh()->lock_version);
         $this->assertDatabaseCount('customers', 1);
     }
+
+    public function test_import_creates_with_shipping_and_enriches_existing_without_overwriting(): void
+    {
+        $this->customer->update([
+            'full_name' => 'Ángela Marine',
+            'phone' => '+19175550101',
+            'email' => null,
+            'address' => null,
+            'shipping_address' => ['city' => 'Bronx'],
+        ]);
+
+        $response = $this->postJson($this->root().'/customers/import', [
+            'default_country_code' => '+1',
+            'enrich_existing' => true,
+            'contacts' => [
+                [
+                    'full_name' => 'Angela marine',
+                    'phone' => '+18095559999',
+                    'email' => 'angela@example.com',
+                    'shipping_address' => [
+                        'line1' => '2066 Crotona Ave Apt 2',
+                        'city' => 'New York',
+                        'state' => 'NY',
+                        'postal_code' => '10457',
+                        'country' => 'US',
+                    ],
+                    'notes' => 'Historial CSV: 4 envíos',
+                ],
+                [
+                    'full_name' => 'Abby Columna',
+                    'shipping_address' => [
+                        'line1' => '1124 Warren St # 1',
+                        'city' => 'Roselle',
+                        'state' => 'NJ',
+                        'postal_code' => '07203',
+                        'country' => 'US',
+                    ],
+                    'notes' => 'Historial CSV: 14 envíos',
+                ],
+            ],
+        ])->assertCreated();
+
+        $response->assertJsonPath('data.created_count', 1)
+            ->assertJsonPath('data.updated_count', 1)
+            ->assertJsonPath('data.skipped_count', 0);
+
+        $enriched = $this->customer->fresh();
+        $this->assertSame('+19175550101', $enriched->phone);
+        $this->assertSame('angela@example.com', $enriched->email);
+        $this->assertSame('2066 Crotona Ave Apt 2', $enriched->shipping_address['line1']);
+        $this->assertSame('Bronx', $enriched->shipping_address['city']);
+        $this->assertSame('NY', $enriched->shipping_address['state']);
+        $this->assertStringContainsString('2066 Crotona Ave Apt 2', (string) $enriched->address);
+
+        $created = Customer::where('full_name', 'Abby Columna')->firstOrFail();
+        $this->assertSame('1124 Warren St # 1', $created->shipping_address['line1']);
+        $this->assertSame('Roselle', $created->shipping_address['city']);
+        $this->assertSame('07203', $created->shipping_address['postal_code']);
+    }
 }
