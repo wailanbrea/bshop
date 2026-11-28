@@ -4,6 +4,8 @@ import { computed, nextTick, onMounted, ref, useId } from 'vue';
 import { api, errorMessage } from '../api';
 import type { SalesCustomer, CustomerSummary } from '../sales';
 import { clearPending, readPending, savePending } from '../lib/pendingRequests';
+import CustomerShippingFields from './CustomerShippingFields.vue';
+import type { ShippingAddress } from '../sales';
 import AppDialog from './AppDialog.vue';
 import AppIcon from './AppIcon.vue';
 import { amount } from '../catalog';
@@ -11,6 +13,8 @@ import { notifyCustomerChanged } from '../lib/customerEvents';
 import OrderRequestLinkManager from './OrderRequestLinkManager.vue';
 
 type Operation = {kind:'update'|'status'; customer:SalesCustomer; payload:Record<string,unknown> & {request_key:string}};
+const shippingAddress = ref<ShippingAddress>({});
+const preferredContact = ref<SalesCustomer['preferred_contact']>(null);
 const props = defineProps<{root:string; actorId:number; customer:SalesCustomer|null; manage:boolean; summary?:CustomerSummary|null; canSummary?:boolean; currency?:string; storeName?:string; canRequestOrder?:boolean}>();
 const emit = defineEmits<{changed:[SalesCustomer]; openOrder:[number]}>();
 const initials = computed(() => props.customer?.full_name.trim().split(/\s+/).filter(Boolean).slice(0,2).map(n => n[0]).join('').toLocaleUpperCase('es') || '');
@@ -25,6 +29,8 @@ const title = computed(() => modal.value === 'update' ? 'Editar cliente' : statu
 const canChange = computed(() => props.manage && !busy.value && !pending.value && Number.isInteger(props.customer?.lock_version));
 function fill(customer:SalesCustomer) {
     target.value = {...customer};
+    shippingAddress.value = customer.shipping_address ?? {};
+    preferredContact.value = customer.preferred_contact ?? null;
     form.value = {full_name:customer.full_name,phone:customer.phone || '',email:customer.email || '',address:customer.address || '',notes:customer.notes || '',allow_reservation_without_deposit:Boolean(customer.allow_reservation_without_deposit)};
 }
 function open(kind:'update'|'status', event:Event) {
@@ -41,7 +47,7 @@ async function send() {
     if (busy.value || !props.manage) return;
     if (!pending.value) {
         if (!target.value || !modal.value || !Number.isInteger(target.value.lock_version)) return;
-        const payload = modal.value === 'update' ? {...form.value,phone:form.value.phone || null,email:form.value.email || null,address:form.value.address || null,notes:form.value.notes || null} : {status:status.value};
+        const payload = modal.value === 'update' ? {...form.value,shipping_address:shippingAddress.value,preferred_contact:preferredContact.value,phone:form.value.phone || null,email:form.value.email || null,address:form.value.address || null,notes:form.value.notes || null} : {status:status.value};
         const operation:Operation = {kind:modal.value,customer:{...target.value},payload:{...payload,version:target.value.lock_version,request_key:crypto.randomUUID()}};
         try { savePending(journal, operation as unknown as Record<string,unknown>); pending.value = operation; }
         catch { error.value = 'No se pudo conservar la recuperación. No se enviaron los cambios.'; return; }
@@ -125,7 +131,7 @@ onMounted(() => {
                     <dl class="profile-contact-grid">
                         <div class="contact-item"><span class="contact-icon" aria-hidden="true"><AppIcon name="phone" :size="20" /></span><div><dt>Teléfono</dt><dd>{{ customer.phone || 'Sin teléfono' }}</dd></div></div>
                         <div class="contact-item"><span class="contact-icon" aria-hidden="true"><AppIcon name="mail" :size="20" /></span><div><dt>Correo electrónico</dt><dd>{{ customer.email || 'Sin correo' }}</dd></div></div>
-                        <div class="contact-item contact-address"><span class="contact-icon" aria-hidden="true"><AppIcon name="pin" :size="20" /></span><div><dt>Dirección</dt><dd>{{ customer.address || 'Sin dirección' }}</dd></div></div>
+                        <div class="contact-item contact-address"><span class="contact-icon" aria-hidden="true"><AppIcon name="pin" :size="20" /></span><div><dt>Dirección</dt><dd>{{ Object.values(customer.shipping_address ?? {}).filter(Boolean).join(', ') || customer.address || 'Sin dirección' }}</dd></div></div>
                     </dl>
                 </section>
                 <section class="profile-notes" aria-label="Notas del cliente"><span class="notes-icon" aria-hidden="true"><AppIcon name="note" :size="20" /></span><div><h4>Notas</h4><p class="customer-notes" :class="{'no-notes':!customer.notes}">{{ customer.notes || 'Sin notas registradas.' }}</p></div></section>
@@ -148,6 +154,7 @@ onMounted(() => {
                     <label>Teléfono<input v-model="form.phone" type="tel" maxlength="40" autocomplete="tel"></label>
                     <label>Correo electrónico<input v-model="form.email" type="email" maxlength="190" autocomplete="email"></label>
                     <label>Dirección<input v-model="form.address" maxlength="255" autocomplete="street-address"></label>
+                    <CustomerShippingFields v-model:address="shippingAddress" v-model:contact="preferredContact" />
                     <label>Notas del cliente<textarea v-model="form.notes" rows="3" maxlength="4000"></textarea></label>
                     <label class="trust-check-label">
                         <input v-model="form.allow_reservation_without_deposit" type="checkbox">

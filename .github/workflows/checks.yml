@@ -124,3 +124,34 @@ jobs:
             playwright-report
             test-results/tablet
           if-no-files-found: ignore
+
+  deploy-keylashop:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && vars.KEYLASHOP_DEPLOY_ENABLED == 'true'
+    needs: [application, financial-concurrency, browsers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: keylashop-production
+    permissions:
+      contents: read
+    concurrency:
+      group: keylashop-production
+      cancel-in-progress: false
+    steps:
+      - name: Publish verified commit
+        env:
+          DEPLOY_HOST: ${{ vars.KEYLASHOP_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.KEYLASHOP_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.KEYLASHOP_DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.KEYLASHOP_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9.-]+$ ]]
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ -n "$DEPLOY_KEY" && -n "$DEPLOY_KNOWN_HOSTS" ]]
+          umask 077
+          ssh_dir="$(mktemp -d)"
+          trap 'rm -f -- "$ssh_dir/key" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" "$DEPLOY_USER@$DEPLOY_HOST" "/usr/local/sbin/keylashop-deploy $GITHUB_SHA"

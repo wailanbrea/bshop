@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import AppDialog from './AppDialog.vue';
 import SalesCustomers from './SalesCustomers.vue';
 import CustomerManagement from './CustomerManagement.vue';
 import ProductBuyersModal from './ProductBuyersModal.vue';
@@ -24,7 +25,9 @@ function changed(customer:SalesCustomer) { selectCustomer(customer); refresh.val
         </div>
         <div class="customers-workspace">
             <SalesCustomers :root="`/business/stores/${store.id}`" :actor-id="actorId" :selected="selected" :refresh="refresh" :allow-archived="true" :manage="permissions.includes('customers.manage')" :can-summary="permissions.includes('sales.view')" :currency="business.default_currency" @select="selectCustomer" @summary="updateSummary" @open-order="emit('openOrder', $event)" />
-            <CustomerManagement :root="`/business/stores/${store.id}`" :actor-id="actorId" :customer="selected" :summary="summary" :can-summary="permissions.includes('sales.view')" :can-request-order="permissions.includes('sales.create') && permissions.includes('sales.view')" :currency="business.default_currency" :store-name="store.name" @open-order="emit('openOrder',$event)" :manage="permissions.includes('customers.manage')" @changed="changed" />
+            <AppDialog :open="!!selected" title="Ficha del cliente" drawer @close="selected = null">
+            <CustomerManagement v-if="selected" :root="`/business/stores/${store.id}`" :actor-id="actorId" :customer="selected" :summary="summary" :can-summary="permissions.includes('sales.view')" :can-request-order="permissions.includes('sales.create') && permissions.includes('sales.view')" :currency="business.default_currency" :store-name="store.name" @open-order="emit('openOrder',$event)" :manage="permissions.includes('customers.manage')" @changed="changed" />
+            </AppDialog>
         </div>
         <ProductBuyersModal
             :open="buyersOpen"
@@ -40,8 +43,5 @@ function changed(customer:SalesCustomer) { selectCustomer(customer); refresh.val
 <style scoped>
 .customers-page-wrap { display: grid; gap: 14px; }
 .customers-top-bar { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
-.customers-workspace { display:grid; grid-template-columns:minmax(260px,320px) minmax(0,1fr); gap:24px; align-items:start; }
-.customers-workspace > * { min-width:0; }
-@media(min-width:768px) and (max-width:1023px) { .customers-workspace { grid-template-columns:minmax(220px,260px) minmax(0,1fr); gap:16px; } }
-@media(max-width:767px) { .customers-workspace { grid-template-columns:minmax(0,1fr); gap:20px; } }
+.customers-workspace { min-width: 0; }
 </style>
