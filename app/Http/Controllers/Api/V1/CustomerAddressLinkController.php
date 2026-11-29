@@ -35,7 +35,11 @@ class CustomerAddressLinkController extends Controller
             'updated_at' => now(),
         ]);
 
-        $url = url('/s/address/'.$token);
+        $baseUrl = rtrim((string) config('app.url', url('/')), '/');
+        if (str_starts_with($baseUrl, 'http://') && ! str_contains($baseUrl, '127.0.0.1') && ! str_contains($baseUrl, 'localhost')) {
+            $baseUrl = 'https://'.substr($baseUrl, 7);
+        }
+        $url = $baseUrl.'/s/address/'.$token;
         $message = "Hola {$customer->full_name}, para coordinar tu envío en {$store->name}, por favor confirma o actualiza tu dirección de entrega aquí:\n{$url}";
         $digits = preg_replace('/\D+/', '', (string) $customer->phone);
         $whatsappUrl = ($digits !== '' ? "https://wa.me/{$digits}" : 'https://wa.me/').'?text='.rawurlencode($message);
@@ -48,35 +52,46 @@ class CustomerAddressLinkController extends Controller
             try {
                 $status = $waConfig->status(false, $store->id);
                 if (! empty($status['ready'])) {
-                    $c = $waConfig->resolve($store->id);
-                    $res = Http::withToken($c['access_token'])
-                        ->acceptJson()
-                        ->connectTimeout(5)
-                        ->timeout(20)
-                        ->post('https://graph.facebook.com/'.$c['graph_version'].'/'.$c['phone_number_id'].'/messages', [
-                            'messaging_product' => 'whatsapp',
-                            'recipient_type' => 'individual',
-                            'to' => ltrim($waPhone, '+'),
-                            'type' => 'text',
-                            'text' => ['preview_url' => true, 'body' => $message],
-                        ]);
+                    $conv = DB::table('whatsapp_conversations')
+                        ->where('store_id', $store->id)
+                        ->where('wa_phone', $waPhone)
+                        ->first();
+                    $lastIn = $conv && $conv->last_inbound_at ? CarbonImmutable::parse($conv->last_inbound_at, 'UTC') : null;
+                    $within24h = $lastIn && $lastIn->greaterThan(CarbonImmutable::now('UTC')->subHours(24));
 
-                    if ($res->successful() && is_string($res->json('messages.0.id'))) {
-                        $providerId = $res->json('messages.0.id');
-                        $inbox->recordOutboundSystemMessage(
-                            $store->id,
-                            $customer->phone,
-                            'address_link',
-                            $message,
-                            $providerId,
-                            null,
-                            $request->user()->id,
-                        );
-                        $sentViaApi = true;
+                    if (! $within24h) {
+                        $apiError = 'Ventana de 24h cerrada con esta cliente (Meta requiere que te haya escrito en las últimas 24h o usar una plantilla aprobada)';
                     } else {
-                        $apiError = $res->json('error.error_user_msg')
-                            ?: $res->json('error.message')
-                            ?: 'Meta rechazó el envío directo (posible ventana de 24h cerrada).';
+                        $c = $waConfig->resolve($store->id);
+                        $res = Http::withToken($c['access_token'])
+                            ->acceptJson()
+                            ->connectTimeout(5)
+                            ->timeout(20)
+                            ->post('https://graph.facebook.com/'.$c['graph_version'].'/'.$c['phone_number_id'].'/messages', [
+                                'messaging_product' => 'whatsapp',
+                                'recipient_type' => 'individual',
+                                'to' => ltrim($waPhone, '+'),
+                                'type' => 'text',
+                                'text' => ['preview_url' => true, 'body' => $message],
+                            ]);
+
+                        if ($res->successful() && is_string($res->json('messages.0.id'))) {
+                            $providerId = $res->json('messages.0.id');
+                            $inbox->recordOutboundSystemMessage(
+                                $store->id,
+                                $customer->phone,
+                                'address_link',
+                                $message,
+                                $providerId,
+                                null,
+                                $request->user()->id,
+                            );
+                            $sentViaApi = true;
+                        } else {
+                            $apiError = $res->json('error.error_user_msg')
+                                ?: $res->json('error.message')
+                                ?: 'Meta rechazó el envío directo.';
+                        }
                     }
                 }
             } catch (\Throwable $e) {
