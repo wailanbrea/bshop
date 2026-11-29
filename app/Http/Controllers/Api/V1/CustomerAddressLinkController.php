@@ -4,16 +4,19 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Business\AuditTrailService;
 use App\Domain\Business\StoreContext;
+use App\Domain\Sales\WhatsAppConfiguration;
+use App\Domain\Sales\WhatsAppInboxService;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\Store;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 
 class CustomerAddressLinkController extends Controller
 {
-    public function create(Request $request, StoreContext $context, AuditTrailService $audit)
+    public function create(Request $request, StoreContext $context, AuditTrailService $audit, WhatsAppConfiguration $waConfig, WhatsAppInboxService $inbox)
     {
         $store = $context->store();
         $customer = Customer::where('store_id', $store->id)->findOrFail($request->route('customer'));
@@ -37,9 +40,54 @@ class CustomerAddressLinkController extends Controller
         $digits = preg_replace('/\D+/', '', (string) $customer->phone);
         $whatsappUrl = ($digits !== '' ? "https://wa.me/{$digits}" : 'https://wa.me/').'?text='.rawurlencode($message);
 
+        $sentViaApi = false;
+        $apiError = null;
+        $waPhone = WhatsAppInboxService::normalizePhone($customer->phone);
+
+        if ($waPhone) {
+            try {
+                $status = $waConfig->status(false, $store->id);
+                if (! empty($status['ready'])) {
+                    $c = $waConfig->resolve($store->id);
+                    $res = Http::withToken($c['access_token'])
+                        ->acceptJson()
+                        ->connectTimeout(5)
+                        ->timeout(20)
+                        ->post('https://graph.facebook.com/'.$c['graph_version'].'/'.$c['phone_number_id'].'/messages', [
+                            'messaging_product' => 'whatsapp',
+                            'recipient_type' => 'individual',
+                            'to' => ltrim($waPhone, '+'),
+                            'type' => 'text',
+                            'text' => ['preview_url' => true, 'body' => $message],
+                        ]);
+
+                    if ($res->successful() && is_string($res->json('messages.0.id'))) {
+                        $providerId = $res->json('messages.0.id');
+                        $inbox->recordOutboundSystemMessage(
+                            $store->id,
+                            $customer->phone,
+                            'address_link',
+                            $message,
+                            $providerId,
+                            null,
+                            $request->user()->id,
+                        );
+                        $sentViaApi = true;
+                    } else {
+                        $apiError = $res->json('error.error_user_msg')
+                            ?: $res->json('error.message')
+                            ?: 'Meta rechazó el envío directo (posible ventana de 24h cerrada).';
+                    }
+                }
+            } catch (\Throwable $e) {
+                $apiError = $e->getMessage();
+            }
+        }
+
         $audit->record('customer.address_link.created', $customer, after: [
             'link_id' => $id,
             'expires_at' => $expiresAt->toIso8601String(),
+            'sent_via_api' => $sentViaApi,
         ], actor: $request->user());
 
         return response()->json([
@@ -51,6 +99,8 @@ class CustomerAddressLinkController extends Controller
                 'expires_at' => $expiresAt->toIso8601String(),
                 'customer_name' => $customer->full_name,
                 'customer_phone' => $customer->phone,
+                'sent_via_api' => $sentViaApi,
+                'api_error' => $apiError,
             ],
         ], 201)->header('Cache-Control', 'private, no-store');
     }

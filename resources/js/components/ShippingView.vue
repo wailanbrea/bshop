@@ -382,8 +382,13 @@ async function requestAddressByWhatsApp() {
             whatsapp_url: res.whatsapp_url,
             customer_name: res.customer_name,
         };
-        window.open(res.whatsapp_url, '_blank', 'noopener,noreferrer');
-        notice.value = `Enlace generado para ${res.customer_name}. Cuando guarde su dirección, pulsa «Recargar dirección del cliente».`;
+        if (res.sent_via_api) {
+            notice.value = `Enlace enviado por WhatsApp API a ${res.customer_name} y registrado en Mensajes WhatsApp.`;
+        } else {
+            window.open(res.whatsapp_url, '_blank', 'noopener,noreferrer');
+            const extra = res.api_error ? ` (${res.api_error})` : '';
+            notice.value = `No se pudo enviar directo por API${extra}; se abrió WhatsApp manual para ${res.customer_name}.`;
+        }
     } catch (e) {
         error.value = errorMessage(e);
     } finally {

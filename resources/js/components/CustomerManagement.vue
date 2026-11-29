@@ -28,9 +28,14 @@ async function requestAddressLink() {
     askingAddress.value = true; error.value = ''; notice.value = '';
     try {
         const res = (await api.post(`${props.root}/customers/${props.customer.id}/address-link`)).data.data;
-        window.open(res.whatsapp_url, '_blank', 'noopener,noreferrer');
         try { await navigator.clipboard.writeText(res.url); } catch { /* clipboard optional */ }
-        notice.value = 'Enlace de dirección abierto en WhatsApp y copiado. Al enviarlo, el cliente actualiza su dirección automáticamente.';
+        if (res.sent_via_api) {
+            notice.value = 'Enlace de dirección enviado por WhatsApp API y registrado en Mensajes WhatsApp.';
+        } else {
+            window.open(res.whatsapp_url, '_blank', 'noopener,noreferrer');
+            const extra = res.api_error ? ` (${res.api_error})` : '';
+            notice.value = `Se abrió WhatsApp manual y se copió el enlace${extra}.`;
+        }
     } catch (e) {
         error.value = errorMessage(e);
     } finally {
