@@ -74,4 +74,11 @@ class WhatsAppAutomationController extends Controller
 
         return response()->json(['data' => $result], $result['status'] === 'sent' ? 200 : 409);
     }
+
+    public function templatesStatus(StoreContext $context, WhatsAppTemplateDispatcher $dispatcher)
+    {
+        $result = $dispatcher->inspectMetaTemplates($context->store()->id);
+
+        return response()->json(['data' => $result], ($result['ok'] ?? false) ? 200 : 422);
+    }
 }

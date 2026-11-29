@@ -434,6 +434,97 @@ final class WhatsAppTemplateDispatcher
         );
     }
 
+    public function inspectMetaTemplates(int $storeId): array
+    {
+        $status = $this->configuration->status(false, $storeId);
+        if (! ($status['ready'] ?? false)) {
+            return ['ok' => false, 'error' => 'WhatsApp API no está configurado o habilitado en esta tienda.', 'templates' => []];
+        }
+
+        $c = $this->configuration->resolve($storeId);
+        $http = Http::withToken($c['access_token'])->acceptJson()->connectTimeout(5)->timeout(20);
+        $graphBase = 'https://graph.facebook.com/'.$c['graph_version'];
+
+        $wabaId = null;
+
+        try {
+            $debug = $http->get($graphBase.'/debug_token', [
+                'input_token' => $c['access_token'],
+                'access_token' => $c['access_token'],
+            ]);
+            if ($debug->successful()) {
+                $scopes = $debug->json('data.granular_scopes', []);
+                if (is_array($scopes)) {
+                    foreach ($scopes as $scope) {
+                        if (($scope['scope'] ?? '') === 'whatsapp_business_management' && ! empty($scope['target_ids'][0])) {
+                            $wabaId = (string) $scope['target_ids'][0];
+                            break;
+                        }
+                    }
+                    if ($wabaId === null) {
+                        foreach ($scopes as $scope) {
+                            if (! empty($scope['target_ids'][0])) {
+                                $wabaId = (string) $scope['target_ids'][0];
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            // Fall through to phone_number_id lookup
+        }
+
+        if ($wabaId === null) {
+            try {
+                $phoneInfo = $http->get($graphBase.'/'.$c['phone_number_id'], [
+                    'fields' => 'id,display_phone_number,verified_name,whatsapp_business_account',
+                ]);
+                if ($phoneInfo->successful()) {
+                    $wabaId = $phoneInfo->json('whatsapp_business_account.id');
+                }
+            } catch (\Throwable) {
+                // Ignore
+            }
+        }
+
+        if (! $wabaId) {
+            return [
+                'ok' => false,
+                'error' => 'No se pudo detectar el ID de la cuenta de WhatsApp Business (WABA) desde el token actual.',
+                'templates' => [],
+            ];
+        }
+
+        $res = $http->get($graphBase.'/'.$wabaId.'/message_templates', [
+            'fields' => 'name,status,language,category,rejected_reason',
+            'limit' => 100,
+        ]);
+
+        if (! $res->successful()) {
+            $err = $res->json('error.error_user_msg') ?: $res->json('error.message') ?: ('HTTP '.$res->status());
+
+            return ['ok' => false, 'waba_id' => $wabaId, 'error' => $err, 'templates' => []];
+        }
+
+        $templates = collect($res->json('data', []))
+            ->map(fn ($t) => [
+                'name' => (string) ($t['name'] ?? ''),
+                'status' => (string) ($t['status'] ?? ''),
+                'language' => (string) ($t['language'] ?? ''),
+                'category' => (string) ($t['category'] ?? ''),
+                'rejected_reason' => $t['rejected_reason'] ?? null,
+            ])
+            ->values()
+            ->all();
+
+        return [
+            'ok' => true,
+            'waba_id' => $wabaId,
+            'templates' => $templates,
+        ];
+    }
+
     public function sendWeeklyClosePdf(Store $store, object $weekly, object $invoice): array
     {
         $auto = $this->getAutomations($store->id);

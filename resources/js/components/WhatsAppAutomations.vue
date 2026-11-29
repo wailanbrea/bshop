@@ -20,15 +20,26 @@ type LogEntry = {
     created_at: string;
 };
 
+type MetaTemplateInfo = {
+    name: string;
+    status: string;
+    language: string;
+    category: string;
+    rejected_reason?: string | null;
+};
+
 const props = defineProps<{ store?: Store }>();
 
 const loading = ref(false);
 const saving = ref(false);
 const testing = ref(false);
+const checkingTemplates = ref(false);
 const error = ref('');
 const notice = ref('');
 const whatsappReady = ref(false);
 const logs = ref<LogEntry[]>([]);
+const metaTemplates = ref<MetaTemplateInfo[]>([]);
+const metaChecked = ref(false);
 
 const form = reactive<{
     owner_phone: string;
@@ -124,6 +135,29 @@ async function testSummary() {
     }
 }
 
+async function checkMetaTemplates() {
+    if (checkingTemplates.value || !props.store?.id) return;
+    checkingTemplates.value = true;
+    error.value = '';
+    notice.value = '';
+    try {
+        const res = (await api.get(`${root.value}/templates/status`)).data.data;
+        metaTemplates.value = Array.isArray(res.templates) ? res.templates : [];
+        metaChecked.value = true;
+        notice.value = `Consulta en Meta completada: ${metaTemplates.value.length} plantilla(s) encontrada(s) en WABA ${res.waba_id || ''}.`;
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        checkingTemplates.value = false;
+    }
+}
+
+function metaStatusFor(templateName: string): MetaTemplateInfo | null {
+    const clean = templateName.trim();
+    if (!clean) return null;
+    return metaTemplates.value.find(t => t.name === clean) || null;
+}
+
 watch(() => props.store?.id, () => load(), { immediate: true });
 </script>
 
@@ -171,6 +205,15 @@ watch(() => props.store?.id, () => load(), { immediate: true });
                         <label v-else>
                             Plantilla Meta
                             <input v-model="form.rules[item.key].template" maxlength="120" pattern="[a-z0-9_]+" required />
+                            <small v-if="metaChecked" class="wa-meta-status" :class="metaStatusFor(form.rules[item.key].template)?.status === 'APPROVED' ? 'is-ok' : 'is-warn'">
+                                <template v-if="metaStatusFor(form.rules[item.key].template)">
+                                    Meta: <strong>{{ metaStatusFor(form.rules[item.key].template)?.status }}</strong> ({{ metaStatusFor(form.rules[item.key].template)?.language }})
+                                    <template v-if="metaStatusFor(form.rules[item.key].template)?.rejected_reason"> · {{ metaStatusFor(form.rules[item.key].template)?.rejected_reason }}</template>
+                                </template>
+                                <template v-else>
+                                    Meta: no encontrada en tu cuenta
+                                </template>
+                            </small>
                         </label>
                         <label v-if="item.extra === 'hours_before'">
                             Horas antes
@@ -196,8 +239,27 @@ watch(() => props.store?.id, () => load(), { immediate: true });
                 >
                     {{ testing ? 'Enviando…' : 'Probar resumen diario ahora' }}
                 </button>
+                <button
+                    type="button"
+                    class="button secondary"
+                    :disabled="checkingTemplates || !whatsappReady"
+                    @click="checkMetaTemplates"
+                >
+                    {{ checkingTemplates ? 'Consultando Meta…' : 'Verificar plantillas en Meta' }}
+                </button>
             </div>
         </form>
+
+        <div v-if="metaChecked" class="wa-auto-logs">
+            <h3>Plantillas detectadas en Meta ({{ metaTemplates.length }})</h3>
+            <p v-if="!metaTemplates.length" class="muted">No hay plantillas registradas en esta cuenta de WhatsApp Business.</p>
+            <div v-else class="wa-log-list">
+                <div v-for="tpl in metaTemplates" :key="`${tpl.name}:${tpl.language}`" class="wa-log-row">
+                    <span><strong>{{ tpl.name }}</strong> · {{ tpl.language }} · {{ tpl.category }}</span>
+                    <span class="badge" :class="{ inactive: tpl.status !== 'APPROVED' }">{{ tpl.status }}</span>
+                </div>
+            </div>
+        </div>
 
         <div v-if="logs.length" class="wa-auto-logs">
             <h3>Últimas notificaciones enviadas</h3>
@@ -227,6 +289,9 @@ watch(() => props.store?.id, () => load(), { immediate: true });
 .wa-auto-logs h3 { font-size: 14px; margin: 0; }
 .wa-log-list { display: grid; gap: 6px; font-size: 12.5px; }
 .wa-log-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 8px; border-radius: 8px; background: #f8f7fc; }
+.wa-meta-status { font-size: 11.5px; margin-top: 2px; }
+.wa-meta-status.is-ok { color: #1d6b45; }
+.wa-meta-status.is-warn { color: #9a5b13; }
 @media (max-width: 767px) {
     .wa-auto-owner-grid, .wa-auto-grid, .wa-auto-fields { grid-template-columns: 1fr; }
 }
