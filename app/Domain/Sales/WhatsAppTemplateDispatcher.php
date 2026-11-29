@@ -32,6 +32,7 @@ final class WhatsAppTemplateDispatcher
             'expiry_warning' => ['enabled' => false, 'template' => 'apartado_por_vencer', 'hours_before' => 24],
             'weekly_close_pdf' => ['enabled' => false, 'template' => 'cuenta_semanal_pdf'],
             'catalog_link' => ['enabled' => false, 'template' => 'enlace_catalogo_cliente'],
+            'address_link' => ['enabled' => false, 'template' => 'solicitud_direccion'],
             'owner_daily_summary' => ['enabled' => false, 'template' => 'resumen_diario_dueno'],
             'low_stock_alert' => ['enabled' => false, 'template' => 'alerta_stock_bajo', 'threshold' => 2],
         ];
@@ -260,6 +261,12 @@ final class WhatsAppTemplateDispatcher
                 $get(2),
                 $get(3),
             ),
+            'solicitud_direccion' => sprintf(
+                'Hola %s, para coordinar tu envío en %s, por favor confirma o actualiza tu dirección de entrega aquí: %s',
+                $get(0),
+                $get(1),
+                $get(2),
+            ),
             'resumen_diario_dueno' => sprintf(
                 '📊 Resumen diario de %s (%s): Ventas %s · Cobros %s · Apartados %s · CxC %s.',
                 $get(0),
@@ -382,6 +389,22 @@ final class WhatsAppTemplateDispatcher
             $customer->phone,
             $rule['template'],
             [$customer->full_name, $store->name, $shareUrl, $expFormatted],
+            entityType: 'customer',
+            entityId: $customer->id,
+        );
+    }
+
+    public function sendAddressLink(Store $store, Customer $customer, string $shareUrl): array
+    {
+        $auto = $this->getAutomations($store->id);
+        $rule = $auto['rules']['address_link'] ?? ['enabled' => false, 'template' => 'solicitud_direccion'];
+
+        return $this->sendTemplate(
+            $store->id,
+            'address_link',
+            $customer->phone,
+            (string) ($rule['template'] ?: 'solicitud_direccion'),
+            [$customer->full_name, $store->name, $shareUrl],
             entityType: 'customer',
             entityId: $customer->id,
         );

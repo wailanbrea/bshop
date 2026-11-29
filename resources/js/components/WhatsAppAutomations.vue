@@ -45,6 +45,7 @@ const form = reactive<{
         expiry_warning: { enabled: false, template: 'apartado_por_vencer', hours_before: 24 },
         weekly_close_pdf: { enabled: false, template: 'cuenta_semanal_pdf' },
         catalog_link: { enabled: false, template: 'enlace_catalogo_cliente' },
+        address_link: { enabled: false, template: 'solicitud_direccion' },
         owner_daily_summary: { enabled: false, template: 'resumen_diario_dueno' },
         low_stock_alert: { enabled: false, template: 'alerta_stock_bajo', threshold: 2 },
     },
@@ -58,6 +59,7 @@ const catalog = [
     { key: 'expiry_warning', title: 'Aviso de apartado por vencer', desc: 'Avisa automáticamente antes de que expire un apartado abierto.', extra: 'hours_before' as const },
     { key: 'weekly_close_pdf', title: 'Cierre de cuenta semanal (PDF)', desc: 'Envía el PDF consolidado al cerrar la cuenta semanal del cliente.' },
     { key: 'catalog_link', title: 'Enlace de Vista del Cliente (/s/...)', desc: 'Envía el catálogo personalizado directo al WhatsApp del cliente.' },
+    { key: 'address_link', title: 'Solicitud de dirección de envío (/s/address/...)', desc: 'Envía el formulario por plantilla oficial fuera de la ventana de 24h para que el cliente actualice su dirección.' },
     { key: 'owner_daily_summary', title: 'Resumen diario para el dueño', desc: 'Envía ventas, cobros, apartados y CxC al teléfono del dueño.' },
     { key: 'low_stock_alert', title: 'Alerta de stock bajo para el dueño', desc: 'Avisa al dueño cuando una variante baja del umbral configurado.', extra: 'threshold' as const },
 ];

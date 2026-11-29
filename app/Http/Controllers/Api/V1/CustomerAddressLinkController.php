@@ -6,6 +6,7 @@ use App\Domain\Business\AuditTrailService;
 use App\Domain\Business\StoreContext;
 use App\Domain\Sales\WhatsAppConfiguration;
 use App\Domain\Sales\WhatsAppInboxService;
+use App\Domain\Sales\WhatsAppTemplateDispatcher;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\Store;
@@ -16,7 +17,7 @@ use Illuminate\Support\Facades\Http;
 
 class CustomerAddressLinkController extends Controller
 {
-    public function create(Request $request, StoreContext $context, AuditTrailService $audit, WhatsAppConfiguration $waConfig, WhatsAppInboxService $inbox)
+    public function create(Request $request, StoreContext $context, AuditTrailService $audit, WhatsAppConfiguration $waConfig, WhatsAppInboxService $inbox, WhatsAppTemplateDispatcher $dispatcher)
     {
         $store = $context->store();
         $customer = Customer::where('store_id', $store->id)->findOrFail($request->route('customer'));
@@ -60,7 +61,18 @@ class CustomerAddressLinkController extends Controller
                     $within24h = $lastIn && $lastIn->greaterThan(CarbonImmutable::now('UTC')->subHours(24));
 
                     if (! $within24h) {
-                        $apiError = 'Ventana de 24h cerrada con esta cliente (Meta requiere que te haya escrito en las últimas 24h o usar una plantilla aprobada)';
+                        $auto = $dispatcher->getAutomations($store->id);
+                        $rule = $auto['rules']['address_link'] ?? null;
+                        if (! empty($rule['enabled'])) {
+                            $tplResult = $dispatcher->sendAddressLink($store, $customer, $url);
+                            if (($tplResult['status'] ?? null) === 'sent') {
+                                $sentViaApi = true;
+                            } else {
+                                $apiError = $tplResult['error'] ?? 'Meta rechazó la plantilla solicitud_direccion.';
+                            }
+                        } else {
+                            $apiError = 'Ventana de 24h cerrada: activa la plantilla solicitud_direccion en Configuración → Automatizaciones de WhatsApp.';
+                        }
                     } else {
                         $c = $waConfig->resolve($store->id);
                         $res = Http::withToken($c['access_token'])
