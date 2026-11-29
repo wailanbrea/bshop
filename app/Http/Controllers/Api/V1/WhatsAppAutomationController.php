@@ -79,6 +79,13 @@ class WhatsAppAutomationController extends Controller
     {
         $result = $dispatcher->inspectMetaTemplates($context->store()->id);
 
-        return response()->json(['data' => $result], ($result['ok'] ?? false) ? 200 : 422);
+        if (! ($result['ok'] ?? false)) {
+            return response()->json([
+                'message' => $result['error'] ?? 'No se pudo consultar las plantillas en Meta.',
+                'data' => $result,
+            ], 422);
+        }
+
+        return response()->json(['data' => $result], 200);
     }
 }

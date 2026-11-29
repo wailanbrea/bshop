@@ -488,18 +488,42 @@ final class WhatsAppTemplateDispatcher
             }
         }
 
+        if ($wabaId === null) {
+            try {
+                $biz = $http->get($graphBase.'/me/businesses', [
+                    'fields' => 'id,name,owned_whatsapp_business_accounts{id,name}',
+                    'limit' => 10,
+                ]);
+                if ($biz->successful()) {
+                    foreach ($biz->json('data', []) as $b) {
+                        $owned = $b['owned_whatsapp_business_accounts']['data'][0]['id'] ?? null;
+                        if ($owned) {
+                            $wabaId = (string) $owned;
+                            break;
+                        }
+                    }
+                }
+            } catch (\Throwable) {
+                // Ignore
+            }
+        }
+
         if (! $wabaId) {
             return [
                 'ok' => false,
-                'error' => 'No se pudo detectar el ID de la cuenta de WhatsApp Business (WABA) desde el token actual.',
+                'error' => 'El token de WhatsApp configurado no expone el ID de la cuenta (WABA) o le falta el permiso whatsapp_business_management en Meta.',
                 'templates' => [],
             ];
         }
 
-        $res = $http->get($graphBase.'/'.$wabaId.'/message_templates', [
-            'fields' => 'name,status,language,category,rejected_reason',
-            'limit' => 100,
-        ]);
+        try {
+            $res = $http->get($graphBase.'/'.$wabaId.'/message_templates', [
+                'fields' => 'name,status,language,category,rejected_reason',
+                'limit' => 100,
+            ]);
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'waba_id' => $wabaId, 'error' => $e->getMessage(), 'templates' => []];
+        }
 
         if (! $res->successful()) {
             $err = $res->json('error.error_user_msg') ?: $res->json('error.message') ?: ('HTTP '.$res->status());
