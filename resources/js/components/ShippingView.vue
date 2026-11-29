@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { api, errorMessage } from '../api';
 import { amount } from '../catalog';
+import { looksLikeFullAddress, parseAddressText, readClipboardText } from '../lib/parseAddress';
 import type { Business, Store } from '../types';
 
 type ShippingAddressForm = {
@@ -740,6 +741,57 @@ function openWhatsAppTracking(shipment: ShipmentRecord) {
     window.open(`${base}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
 }
 
+async function pasteToAddress() {
+    const text = await readClipboardText();
+    if (!text) return;
+    applyPastedToAddress(text);
+}
+
+function applyPastedToAddress(raw: string) {
+    const p = parseAddressText(raw);
+    toAddress.value = {
+        ...toAddress.value,
+        ...(p.name && !toAddress.value.name ? { name: p.name } : {}),
+        ...(p.phone && !toAddress.value.phone ? { phone: p.phone } : {}),
+        ...(p.email && !toAddress.value.email ? { email: p.email } : {}),
+        ...(p.line1 ? { street1: p.line1 } : {}),
+        ...(p.line2 ? { street2: p.line2 } : {}),
+        ...(p.city ? { city: p.city } : {}),
+        ...(p.state ? { state: p.state } : {}),
+        ...(p.postal_code ? { zip: p.postal_code } : {}),
+        ...(p.country ? { country: p.country } : {}),
+    };
+    addressVerified.value = null;
+    notice.value = 'Dirección pegada y distribuida en los campos.';
+}
+
+function onToStreetPaste(event: ClipboardEvent) {
+    const text = event.clipboardData?.getData('text') || '';
+    if (looksLikeFullAddress(text)) {
+        event.preventDefault();
+        applyPastedToAddress(text);
+    }
+}
+
+async function pasteFromAddress() {
+    const text = await readClipboardText();
+    if (!text) return;
+    const p = parseAddressText(text);
+    settingsForm.value.default_from_address = {
+        ...settingsForm.value.default_from_address,
+        ...(p.name ? { name: p.name } : {}),
+        ...(p.phone ? { phone: p.phone } : {}),
+        ...(p.email ? { email: p.email } : {}),
+        ...(p.line1 ? { street1: p.line1 } : {}),
+        ...(p.line2 ? { street2: p.line2 } : {}),
+        ...(p.city ? { city: p.city } : {}),
+        ...(p.state ? { state: p.state } : {}),
+        ...(p.postal_code ? { zip: p.postal_code } : {}),
+        ...(p.country ? { country: p.country } : {}),
+    };
+    notice.value = 'Dirección de origen pegada.';
+}
+
 async function copyText(val: string, label: string) {
     try {
         await navigator.clipboard.writeText(val);
@@ -895,6 +947,9 @@ onMounted(async () => {
                 <div class="ship-col-head">
                     <h3>{{ selectedOrderId ? `Destino del pedido #${pendingOrders.find(o => o.id === selectedOrderId)?.number || selectedOrderId}` : 'Dirección de destino' }}</h3>
                     <div class="ship-actions-row">
+                        <button type="button" class="button secondary" @click="pasteToAddress">
+                            📋 Pegar dirección
+                        </button>
                         <button
                             v-if="selectedCustomerId"
                             type="button"
@@ -923,7 +978,7 @@ onMounted(async () => {
                 <div class="ship-grid-2">
                     <label>Nombre destinatario<input v-model="toAddress.name" maxlength="120" required /></label>
                     <label>Teléfono<input v-model="toAddress.phone" maxlength="40" /></label>
-                    <label class="ship-span-2">Calle y número (Street 1)<input v-model="toAddress.street1" maxlength="160" required /></label>
+                    <label class="ship-span-2">Calle y número (Street 1)<input v-model="toAddress.street1" maxlength="160" required @paste="onToStreetPaste" /></label>
                     <label>Apt / Unidad (Street 2)<input v-model="toAddress.street2" maxlength="160" /></label>
                     <label>Ciudad<input v-model="toAddress.city" maxlength="120" required /></label>
                     <label>Estado<input v-model="toAddress.state" maxlength="60" placeholder="NY, FL, NJ…" required /></label>
@@ -1110,7 +1165,10 @@ onMounted(async () => {
                 </label>
             </div>
 
-            <h3>Dirección de origen (Ship-From)</h3>
+            <div class="ship-col-head">
+                <h3>Dirección de origen (Ship-From)</h3>
+                <button type="button" class="button secondary" @click="pasteFromAddress">📋 Pegar dirección</button>
+            </div>
             <div class="ship-grid-2">
                 <label>Nombre remitente<input v-model="settingsForm.default_from_address.name" maxlength="120" /></label>
                 <label>Empresa<input v-model="settingsForm.default_from_address.company" maxlength="120" /></label>

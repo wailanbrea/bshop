@@ -10,6 +10,7 @@ import AppDialog from './AppDialog.vue';
 import AppIcon from './AppIcon.vue';
 import { amount } from '../catalog';
 import { notifyCustomerChanged } from '../lib/customerEvents';
+import { parseAddressText, readClipboardText } from '../lib/parseAddress';
 import OrderRequestLinkManager from './OrderRequestLinkManager.vue';
 
 type Operation = {kind:'update'|'status'; customer:SalesCustomer; payload:Record<string,unknown> & {request_key:string}};
@@ -66,6 +67,24 @@ function orderStatusLabel(statusValue: string) {
 }
 function hasPending(value: string) {
     return Number(value) > 0;
+}
+async function pasteCustomerData() {
+    const text = await readClipboardText();
+    if (!text) return;
+    const p = parseAddressText(text);
+    if (p.name && !form.value.full_name.trim()) form.value.full_name = p.name;
+    if (p.phone) form.value.phone = p.phone;
+    if (p.email) form.value.email = p.email;
+    if (p.formatted) form.value.address = p.formatted;
+    shippingAddress.value = {
+        ...shippingAddress.value,
+        ...(p.line1 ? { line1: p.line1 } : {}),
+        ...(p.line2 ? { line2: p.line2 } : {}),
+        ...(p.city ? { city: p.city } : {}),
+        ...(p.state ? { state: p.state } : {}),
+        ...(p.postal_code ? { postal_code: p.postal_code } : {}),
+        ...(p.country ? { country: p.country } : {}),
+    };
 }
 function fill(customer:SalesCustomer) {
     target.value = {...customer};
@@ -228,6 +247,7 @@ onMounted(() => {
         <form :id="formId" class="form-stack" @submit.prevent="send">
             <fieldset class="form-fields" :disabled="busy || !!pending || !manage">
                 <template v-if="modal === 'update'">
+                    <button type="button" class="button secondary full" @click="pasteCustomerData">📋 Pegar datos / dirección del portapapeles</button>
                     <label>Nombre completo<input v-model="form.full_name" required maxlength="180" autocomplete="name"></label>
                     <label>Teléfono<input v-model="form.phone" type="tel" maxlength="40" autocomplete="tel"></label>
                     <label>Correo electrónico<input v-model="form.email" type="email" maxlength="190" autocomplete="email"></label>

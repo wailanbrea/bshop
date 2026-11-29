@@ -9,6 +9,7 @@ import type { ShippingAddress } from '../sales';
 import AppDialog from './AppDialog.vue';
 import CustomerContactImportModal from './CustomerContactImportModal.vue';
 import { readPending, savePending, clearPending } from '../lib/pendingRequests';
+import { parseAddressText, readClipboardText } from '../lib/parseAddress';
 
 const shippingAddress = ref<ShippingAddress>({});
 const preferredContact = ref<SalesCustomer['preferred_contact']>(null);
@@ -44,6 +45,24 @@ watch(() => [props.selected?.id, props.refresh] as const, async ([id]) => {
     try { const result = await api.get(`${props.root}/customers/${id}/summary`); if (version === summaryToken) { summary.value = result.data.data; emit('summary',id,summary.value); } }
     catch (e) { if (version === summaryToken) error.value = errorMessage(e); }
 }, { immediate: true });
+async function pasteNewCustomerData() {
+    const text = await readClipboardText();
+    if (!text) return;
+    const p = parseAddressText(text);
+    if (p.name) fullName.value = p.name;
+    if (p.phone) phone.value = p.phone;
+    if (p.email) email.value = p.email;
+    if (p.formatted) address.value = p.formatted;
+    shippingAddress.value = {
+        ...shippingAddress.value,
+        ...(p.line1 ? { line1: p.line1 } : {}),
+        ...(p.line2 ? { line2: p.line2 } : {}),
+        ...(p.city ? { city: p.city } : {}),
+        ...(p.state ? { state: p.state } : {}),
+        ...(p.postal_code ? { postal_code: p.postal_code } : {}),
+        ...(p.country ? { country: p.country } : {}),
+    };
+}
 function newCustomer(event: Event) { shippingAddress.value = {}; preferredContact.value = null; opener.value = event.currentTarget as HTMLElement; open.value = true; fullName.value = ''; phone.value = ''; email.value = ''; address.value = ''; notes.value = ''; pending.value = null; error.value = ''; }
 async function create() {
     if (busy.value) return; busy.value = true; error.value = '';
@@ -134,7 +153,7 @@ onUnmounted(() => { window.removeEventListener('bshop:customer-changed',customer
     </section>
     <CustomerContactImportModal :open="importOpen" :root="root" :opener="importOpener" @close="importOpen = false" @imported="() => load(1)" />
     <AppDialog :open="open" title="Nuevo cliente" :busy="busy || !!pending" :return-focus="opener" @close="open = false">
-        <p v-if="error" class="notice error" role="alert">{{ error }}</p><form :id="formId" @submit.prevent="create"><fieldset class="form-fields" :disabled="busy || !!pending"><label>Nombre completo<input v-model="fullName" required maxlength="180" autocomplete="name"></label><label>Teléfono<input v-model="phone" type="tel" maxlength="40" autocomplete="tel"></label><label>Correo electrónico<input v-model="email" type="email" maxlength="190" autocomplete="email"></label><label>Dirección<input v-model="address" maxlength="255" autocomplete="street-address"></label><CustomerShippingFields v-model:address="shippingAddress" v-model:contact="preferredContact" /><label>Notas del cliente<textarea v-model="notes" rows="3" maxlength="4000"></textarea></label></fieldset></form>
+        <p v-if="error" class="notice error" role="alert">{{ error }}</p><form :id="formId" @submit.prevent="create"><fieldset class="form-fields" :disabled="busy || !!pending"><button type="button" class="button secondary full" @click="pasteNewCustomerData">📋 Pegar datos / dirección del portapapeles</button><label>Nombre completo<input v-model="fullName" required maxlength="180" autocomplete="name"></label><label>Teléfono<input v-model="phone" type="tel" maxlength="40" autocomplete="tel"></label><label>Correo electrónico<input v-model="email" type="email" maxlength="190" autocomplete="email"></label><label>Dirección<input v-model="address" maxlength="255" autocomplete="street-address"></label><CustomerShippingFields v-model:address="shippingAddress" v-model:contact="preferredContact" /><label>Notas del cliente<textarea v-model="notes" rows="3" maxlength="4000"></textarea></label></fieldset></form>
         <template #footer><button class="button secondary" :disabled="busy || !!pending" @click="open = false">Cancelar</button><button class="button primary" type="submit" :form="formId" :disabled="busy">{{ pending ? 'Reintentar alta' : 'Crear y seleccionar' }}</button></template>
     </AppDialog>
 </template>

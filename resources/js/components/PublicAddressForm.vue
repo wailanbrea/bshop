@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue';
 import axios from 'axios';
 import { api, errorMessage } from '../api';
+import { looksLikeFullAddress, parseAddressText, readClipboardText } from '../lib/parseAddress';
 
 const props = defineProps<{ token: string }>();
 
@@ -52,6 +53,32 @@ async function load() {
     }
 }
 
+function applyParsedPublic(raw: string) {
+    const p = parseAddressText(raw);
+    if (p.line1) form.value.line1 = p.line1;
+    if (p.line2) form.value.line2 = p.line2;
+    if (p.city) form.value.city = p.city;
+    if (p.state) form.value.state = p.state;
+    if (p.postal_code) form.value.postal_code = p.postal_code;
+    if (p.country) form.value.country = p.country;
+    if (p.phone && !form.value.phone) form.value.phone = p.phone;
+    if (p.email && !form.value.email) form.value.email = p.email;
+}
+
+async function pastePublicAddress() {
+    const text = await readClipboardText();
+    if (!text) return;
+    applyParsedPublic(text);
+}
+
+function onPublicLine1Paste(event: ClipboardEvent) {
+    const text = event.clipboardData?.getData('text') || '';
+    if (looksLikeFullAddress(text)) {
+        event.preventDefault();
+        applyParsedPublic(text);
+    }
+}
+
 async function submit() {
     if (busy.value) return;
     busy.value = true;
@@ -90,9 +117,10 @@ onMounted(load);
 
             <form v-else class="pub-addr-form" @submit.prevent="submit">
                 <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+                <button type="button" class="button secondary full" @click="pastePublicAddress">📋 Pegar mi dirección completa</button>
                 <label>
                     Calle y número (Street 1) *
-                    <input v-model="form.line1" required maxlength="120" autocomplete="address-line1" placeholder="Ej. 1124 Warren St" />
+                    <input v-model="form.line1" required maxlength="120" autocomplete="address-line1" placeholder="Ej. 1124 Warren St" @paste="onPublicLine1Paste" />
                 </label>
                 <label>
                     Apartamento, suite o unidad (opcional)

@@ -15,6 +15,7 @@ label, .breadcrumb strong, .empty h3 { color: #292b49; }
 .button.cream { color: #512aca; background: #fff; }
 .text-button { color: #6130dc; }
 .icon-button { color: #4f506e; }
+input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; }
 .empty { color: var(--muted); }
 .muted, .page-heading p, .record-main p, .setup-step p, .context-card p, .stat-card > p,
 .stat-top, .catalog-stock-note, .product-sku, .catalog-tags > small, .catalog-pagination > span { color: var(--muted); }
