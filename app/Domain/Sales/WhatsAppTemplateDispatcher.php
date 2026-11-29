@@ -172,7 +172,8 @@ final class WhatsAppTemplateDispatcher
                 ];
             }
 
-            $response = Http::withToken($c['access_token'])->acceptJson()->connectTimeout(5)->timeout(25)
+            $primaryLang = $c['language'] ?: 'es';
+            $sendWithLang = fn (string $langCode) => Http::withToken($c['access_token'])->acceptJson()->connectTimeout(5)->timeout(25)
                 ->post('https://graph.facebook.com/'.$c['graph_version'].'/'.$c['phone_number_id'].'/messages', [
                     'messaging_product' => 'whatsapp',
                     'recipient_type' => 'individual',
@@ -180,10 +181,24 @@ final class WhatsAppTemplateDispatcher
                     'type' => 'template',
                     'template' => [
                         'name' => $templateName,
-                        'language' => ['code' => $c['language'] ?: 'es'],
+                        'language' => ['code' => $langCode],
                         'components' => $components,
                     ],
                 ]);
+
+            $response = $sendWithLang($primaryLang);
+            if (! $response->successful() && (int) $response->json('error.code') === 132001) {
+                foreach (['es', 'es_ES', 'es_MX', 'es_AR'] as $fallbackLang) {
+                    if ($fallbackLang === $primaryLang) {
+                        continue;
+                    }
+                    $retry = $sendWithLang($fallbackLang);
+                    if ($retry->successful() && is_string($retry->json('messages.0.id'))) {
+                        $response = $retry;
+                        break;
+                    }
+                }
+            }
 
             if ($response->successful() && is_string($response->json('messages.0.id'))) {
                 $providerMsgId = $response->json('messages.0.id');
