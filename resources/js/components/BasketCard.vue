@@ -49,7 +49,7 @@ function shortOpenedAt(iso?: string | null): string {
             ><template v-else
                 ><span v-if="!basket.closed">Abierto</span><span v-if="basket.invoice_generated">Factura generada</span
                 ><span v-if="['sent', 'delivered', 'read'].includes(basket.whatsapp_status || '')">Factura enviada</span
-                ><span v-if="basket.paid">Pagado</span><span v-if="basket.shipped">Enviado</span></template
+                ><span v-if="basket.paid">Pagado{{ shortOpenedAt(basket.paid_at) ? ` · ${shortOpenedAt(basket.paid_at)}` : '' }}</span><span v-if="basket.shipped">Enviado</span></template
             >
         </div>
         <span v-if="selected" class="basket-selection" aria-hidden="true">✓</span>

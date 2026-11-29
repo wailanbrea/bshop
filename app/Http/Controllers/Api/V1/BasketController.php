@@ -8,6 +8,7 @@ use App\Domain\Sales\OrderSettlement;
 use App\Domain\Sales\SalesService;
 use App\Http\Controllers\Controller;
 use App\Models\SalesOrder;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -50,12 +51,30 @@ class BasketController extends Controller
         }
         $page = $query->orderByDesc('orders.id')->paginate($data['per_page'] ?? 24);
         $sends = DB::table('invoice_deliveries')->whereIn('invoice_id', $page->getCollection()->pluck('invoice_id')->filter())->orderByDesc('created_at')->orderByDesc('id')->get()->unique('invoice_id')->keyBy('invoice_id');
-        $cards = $page->getCollection()->map(function ($o) use ($sends) {
+        $orderIds = $page->getCollection()->pluck('id')->all();
+        $invoiceIds = $page->getCollection()->pluck('invoice_id')->filter()->values()->all();
+        $paidAtByOrder = empty($orderIds) ? collect() : DB::table('order_payments as op')
+            ->join('payments as p', 'p.id', '=', 'op.payment_id')
+            ->whereIn('op.order_id', $orderIds)
+            ->where('p.status', 'confirmed')
+            ->groupBy('op.order_id')
+            ->selectRaw('op.order_id, MAX(COALESCE(p.paid_at, p.created_at)) as last_paid_at')
+            ->pluck('last_paid_at', 'op.order_id');
+        $paidAtByInvoice = empty($invoiceIds) ? collect() : DB::table('payment_allocations as a')
+            ->join('payments as p', 'p.id', '=', 'a.payment_id')
+            ->whereIn('a.invoice_id', $invoiceIds)
+            ->where('p.status', 'confirmed')
+            ->groupBy('a.invoice_id')
+            ->selectRaw('a.invoice_id, MAX(COALESCE(p.paid_at, p.created_at)) as last_paid_at')
+            ->pluck('last_paid_at', 'a.invoice_id');
+        $cards = $page->getCollection()->map(function ($o) use ($sends, $paidAtByOrder, $paidAtByInvoice) {
             $position = OrderSettlement::position($o, $o->invoice_id);
             $paid = $position['paid_total'];
             $isPaid = $o->status !== 'cancelled' && $position['pending_total'] === '0.0000' && ((bool) $o->invoice_id || bccomp($o->grand_total, '0', 4) > 0);
+            $rawPaidAt = $paidAtByOrder->get($o->id) ?: ($o->invoice_id ? $paidAtByInvoice->get($o->invoice_id) : null);
+            $paidAtIso = $rawPaidAt ? CarbonImmutable::parse((string) $rawPaidAt)->toIso8601String() : null;
 
-            return ['id' => $o->id, 'number' => $o->basket_number ?: (string) $o->id, 'created_at' => $o->created_at?->toIso8601String(), 'customer_id' => $o->customer_id, 'customer_name' => $o->live_name ?: ($o->customer_snapshot['full_name'] ?? 'Cliente'), 'phone' => $o->live_phone, 'items_count' => $o->items_count, 'quantity_count' => bcadd((string) ($o->quantity_count ?? '0'), '0', 4), 'total' => $position['net_total'], 'original_total' => $o->grand_total, 'return_credit_total' => $position['return_credit_total'], 'credit_available' => $position['credit_available'], 'deposit' => $paid, 'pending' => $o->status === 'cancelled' ? '0.0000' : $position['pending_total'], 'currency' => $o->currency, 'status' => $o->status, 'closed' => (bool) $o->closed_at, 'invoice_generated' => (bool) $o->invoice_id, 'whatsapp_status' => $sends->get($o->invoice_id)?->status, 'paid' => $isPaid, 'shipped' => (bool) $o->shipped_at, 'version' => $o->lock_version];
+            return ['id' => $o->id, 'number' => $o->basket_number ?: (string) $o->id, 'created_at' => $o->created_at?->toIso8601String(), 'paid_at' => $paidAtIso, 'customer_id' => $o->customer_id, 'customer_name' => $o->live_name ?: ($o->customer_snapshot['full_name'] ?? 'Cliente'), 'phone' => $o->live_phone, 'items_count' => $o->items_count, 'quantity_count' => bcadd((string) ($o->quantity_count ?? '0'), '0', 4), 'total' => $position['net_total'], 'original_total' => $o->grand_total, 'return_credit_total' => $position['return_credit_total'], 'credit_available' => $position['credit_available'], 'deposit' => $paid, 'pending' => $o->status === 'cancelled' ? '0.0000' : $position['pending_total'], 'currency' => $o->currency, 'status' => $o->status, 'closed' => (bool) $o->closed_at, 'invoice_generated' => (bool) $o->invoice_id, 'whatsapp_status' => $sends->get($o->invoice_id)?->status, 'paid' => $isPaid, 'shipped' => (bool) $o->shipped_at, 'version' => $o->lock_version];
         });
 
         return response()->json(['data' => $cards, 'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'total' => $page->total(), 'per_page' => $page->perPage()]]);
