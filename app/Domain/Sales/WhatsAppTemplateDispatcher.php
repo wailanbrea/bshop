@@ -199,9 +199,18 @@ final class WhatsAppTemplateDispatcher
                 return $this->recordLog($storeId, $eventType, $entityType, $entityId, $phone, $templateName, 'sent', $providerMsgId, null, $bodyParams);
             }
 
-            return $this->recordLog($storeId, $eventType, $entityType, $entityId, $phone, $templateName, 'failed', null, 'provider_rejected_'.$response->status(), $bodyParams);
+            $metaError = $response->json('error.error_user_msg')
+                ?: $response->json('error.message')
+                ?: ('HTTP '.$response->status());
+            $logged = $this->recordLog($storeId, $eventType, $entityType, $entityId, $phone, $templateName, 'failed', null, 'provider_rejected_'.$response->status(), $bodyParams);
+            $logged['error'] = $metaError;
+
+            return $logged;
         } catch (\Throwable $e) {
-            return $this->recordLog($storeId, $eventType, $entityType, $entityId, $phone, $templateName, 'failed', null, 'exception', $bodyParams);
+            $logged = $this->recordLog($storeId, $eventType, $entityType, $entityId, $phone, $templateName, 'failed', null, 'exception', $bodyParams);
+            $logged['error'] = $e->getMessage();
+
+            return $logged;
         }
     }
 

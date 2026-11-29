@@ -68,7 +68,7 @@ class CustomerAddressLinkController extends Controller
                             if (($tplResult['status'] ?? null) === 'sent') {
                                 $sentViaApi = true;
                             } else {
-                                $apiError = $tplResult['error'] ?? 'Meta rechazó la plantilla solicitud_direccion.';
+                                $apiError = $tplResult['error'] ?? $tplResult['error_code'] ?? 'Meta rechazó la plantilla solicitud_direccion.';
                             }
                         } else {
                             $apiError = 'Ventana de 24h cerrada: activa la plantilla solicitud_direccion en Configuración → Automatizaciones de WhatsApp.';
