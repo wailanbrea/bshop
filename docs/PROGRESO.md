@@ -5,6 +5,21 @@ del propietario. Los registros anteriores al apartado de conversión conservan
 la evidencia histórica; sus pruebas multiempresa no describen la versión actual.
 Consultar `ARQUITECTURA_VIGENTE.md` y el último registro antes de continuar.
 
+### 2026-11-30 — Corrección de abonos desde Apartados
+
+El resumen económico abre el historial con «Editar abono». Los permisos
+`payments.reverse` y `payments.record` habilitan corregir un pago confirmado,
+independientemente de la confianza del cliente. El pago original se conserva
+revertido y el reemplazo, si el importe correcto es mayor que cero, se registra
+en la misma transacción. El motivo y el nuevo pago quedan en auditoría.
+
+Verificación local: `npm run build` correcto; PHPUnit con filtro
+`PaymentReversals|BasketBoard|SalesControl|WeeklyAccounts`, 37 pruebas y 606
+aserciones en SQLite `:memory:` sin host; `npm run test:tablet -- baskets.spec.ts
+--grep "editing an abono|payment reversal|lost reversal|stale reversal|payment history"`,
+30 pruebas en seis perfiles con APIs simuladas (`BSHOP_BROWSER_OFFLINE=1`).
+Pendiente: despliegue y aceptación en tablet física.
+
 ## 2026-11-12 — F0 / análisis inicial
 
 ### Cambios

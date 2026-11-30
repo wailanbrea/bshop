@@ -88,6 +88,43 @@ class PaymentReversalsTest extends TestCase
         return $amount;
     }
 
+    public function test_abono_correction_is_atomic_preserves_receipt_details_and_does_not_repeat(): void
+    {
+        $invoice = $this->invoice();
+        $order = SalesOrder::findOrFail($this->orders[0]);
+        $original = DB::table('payments')->find($this->payment);
+        $this->travel(1)->days();
+        $payload = ['request_key' => (string) Str::uuid(), 'version' => $order->lock_version, 'reason' => 'Importe original digitado por error'];
+
+        $this->postJson($this->endpoint(), [...$payload, 'corrected_amount' => '26'])->assertUnprocessable();
+        $this->assertDatabaseHas('payments', ['id' => $this->payment, 'status' => 'confirmed']);
+        $this->assertDatabaseCount('payment_reversals', 0);
+
+        $payload['corrected_amount'] = '3.25';
+        $this->postJson($this->endpoint(), $payload)->assertOk()
+            ->assertJsonPath('data.order.paid_total', '3.2500')
+            ->assertJsonPath('data.order.pending_total', '21.7500')
+            ->assertJsonPath('data.order.invoice.status', 'partially_paid');
+        $this->postJson($this->endpoint(), $payload)->assertOk()->assertJsonPath('data.replay', true);
+        $this->assertDatabaseHas('payments', ['id' => $this->payment, 'amount' => '5', 'status' => 'reversed']);
+        $replacement = DB::table('payments')->where('status', 'confirmed')->sole();
+        $this->assertSame($original->paid_at, $replacement->paid_at);
+        $this->assertSame($original->payment_method, $replacement->payment_method);
+        $this->assertDatabaseHas('payment_allocations', ['payment_id' => $replacement->id, 'invoice_id' => $invoice, 'amount' => '3.25']);
+        $this->assertDatabaseCount('payment_reversals', 1);
+        $this->assertDatabaseCount('order_payments', 2);
+    }
+
+    public function test_abono_correction_to_zero_does_not_register_a_replacement(): void
+    {
+        Customer::whereKey($this->customer)->update(['allow_reservation_without_deposit' => true]);
+        $order = SalesOrder::findOrFail($this->orders[0]);
+        $this->postJson($this->endpoint(), ['request_key' => (string) Str::uuid(), 'version' => $order->lock_version, 'reason' => 'El cliente no realizó este pago', 'corrected_amount' => '0'])
+            ->assertOk()->assertJsonPath('data.order.paid_total', '0.0000')->assertJsonPath('data.order.pending_total', '25.0000');
+        $this->assertDatabaseCount('order_payments', 1);
+        $this->assertDatabaseHas('payments', ['id' => $this->payment, 'status' => 'reversed']);
+    }
+
     public function test_unbilled_reversal_preserves_receipt_and_stock_and_never_reallocates_it_later(): void
     {
         $original = DB::table('payments')->find($this->payment);

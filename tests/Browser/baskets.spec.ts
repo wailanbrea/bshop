@@ -32,6 +32,7 @@ const test=base.extend<{board:{orders:SavedOrder[];writes:any[];lost:boolean;con
         await use(state);expect(businessState.writes).toBe(0);
     }
 });
+test.use({serviceWorkers: 'block'});
 async function board(page:import('@playwright/test').Page){await page.goto('/app/apartados');await expect(page.getByRole('heading',{name:'Tablero de Apartados',exact:true})).toBeVisible();await expect(page.locator('.basket-card')).toHaveCount(2);}
 
 test('editing a saved basket selects clothing color before its available size',async({page,board:state})=>{
@@ -323,11 +324,32 @@ async function paymentRoutes(page:import('@playwright/test').Page,state:{orders:
         if(route.request().method()==='GET')return route.fulfill({json:{data:[{id:1,amount:'20.0000',currency:'USD',status:reversed?'reversed':'confirmed',payment_method:'cash',paid_at:'2026-11-13 12:00:00',reversal}]}});
         const body=route.request().postDataJSON();mock.posts.push(body);
         if(mock.conflict){mock.conflict=false;state.orders[0].lock_version++;return route.fulfill({status:409,json:{message:'El pedido cambió.'}});}
-        if(!replies.has(body.request_key)){state.orders[0].paid_total='0.0000';state.orders[0].pending_total='50.0000';state.orders[0].lock_version++;reversed=true;reversal={id:1,reason:body.reason,actor_name:'Propietaria QA',reversed_at:'2026-11-14 12:00:00'};replies.add(body.request_key);}
+        if(!replies.has(body.request_key)){const paid=Number(body.corrected_amount??0);state.orders[0].paid_total=paid.toFixed(4);state.orders[0].pending_total=(50-paid).toFixed(4);state.orders[0].lock_version++;reversed=true;reversal={id:1,reason:body.reason,actor_name:'Propietaria QA',reversed_at:'2026-11-14 12:00:00'};replies.add(body.request_key);}
         if(mock.lost){mock.lost=false;return route.abort('failed');}
         return route.fulfill({json:{data:{order:state.orders[0],reversal_id:1,replay:false}}});
     });return mock;
 }
+
+test('editing an abono from the basket summary updates the paid and pending amounts', async ({page, board: state}) => {
+    const payments = await paymentRoutes(page, state);
+    await board(page);
+    await page.locator('.basket-card').first().click();
+    const summary = page.getByRole('region', {name: 'Resumen económico'});
+    await summary.getByRole('button', {name: 'Editar abono', exact: true}).click();
+    const dialog = page.getByRole('dialog', {name: 'Pagos y reversiones', exact: true});
+    await dialog.getByRole('button', {name: 'Editar importe del pago #1', exact: true}).click();
+    const amount = dialog.getByLabel('Importe correcto (USD)', {exact: true});
+    await expect(amount).toBeFocused();
+    await amount.fill('15,25');
+    await dialog.getByLabel('Motivo de la corrección').fill('El comprobante muestra otro importe');
+    await dialog.getByRole('button', {name: 'Guardar corrección'}).click();
+    await expect(dialog).toContainText('Abono corregido.');
+    await dialog.getByRole('button', {name: 'Cerrar', exact: true}).click();
+    await expect(summary).toContainText('US$ 15.25');
+    await expect(summary).toContainText('US$ 34.75');
+    expect(payments.posts).toHaveLength(1);
+    expect(payments.posts[0].corrected_amount).toBe('15.25');
+});
 
 test('payment reversal keeps its reason on rotation and updates the selected basket and card',async({page,board:state})=>{
     const payments=await paymentRoutes(page,state);await board(page);await page.locator('.basket-card').first().click();await page.getByRole('button',{name:'Pagos y reversiones',exact:true}).click();

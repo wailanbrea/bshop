@@ -26,6 +26,7 @@ const emit = defineEmits<{ shipping: [string]; discount: [string]; deposit: [] }
             >
                 + Abonar
             </button>
+            <slot name="payment-history" />
         </div>
         <div><DecimalStepper
                 :model-value="shipping"

@@ -574,9 +574,9 @@ final class SalesService
         return $total;
     }
 
-    private function receivePayment(SalesOrder $order, string $amount, string $method, string $eventKey, User $actor): int
+    public function receivePayment(SalesOrder $order, string $amount, string $method, string $eventKey, User $actor, ?string $paidAt = null): int
     {
-        $paymentId = DB::table('payments')->insertGetId(['store_id' => $order->store_id, 'customer_id' => $order->customer_id, 'currency' => $order->currency, 'payment_method' => $method, 'amount' => $amount, 'status' => 'confirmed', 'paid_at' => now(), 'notes' => 'Abono de pedido #'.$order->id, 'created_at' => now(), 'updated_at' => now()]);
+        $paymentId = DB::table('payments')->insertGetId(['store_id' => $order->store_id, 'customer_id' => $order->customer_id, 'currency' => $order->currency, 'payment_method' => $method, 'amount' => $amount, 'status' => 'confirmed', 'paid_at' => $paidAt ?? now(), 'notes' => 'Abono de pedido #'.$order->id, 'created_at' => now(), 'updated_at' => now()]);
         DB::table('order_payments')->insert(['order_id' => $order->id, 'payment_id' => $paymentId, 'store_id' => $order->store_id, 'customer_id' => $order->customer_id, 'currency' => $order->currency, 'created_at' => now()]);
         DB::table('customer_credit_movements')->insert(['payment_id' => $paymentId, 'customer_id' => $order->customer_id, 'currency' => $order->currency, 'event_type' => 'receipt', 'amount_delta' => $amount, 'event_key' => 'payment:'.$eventKey, 'occurred_at' => now(), 'created_at' => now()]);
         $this->audit->record('sales.payment.received', $order, after: ['payment_id' => $paymentId, 'amount' => $amount, 'method' => $method], actor: $actor);
@@ -620,9 +620,9 @@ final class SalesService
         return $invoiceId;
     }
 
-    public function allocatePayments(SalesOrder $order, int $invoiceId): void
+    public function allocatePayments(SalesOrder $order, int $invoiceId, ?int $paymentId = null): void
     {
-        $payments = DB::table('order_payments')->where('order_id', $order->id)->join('payments', 'payments.id', '=', 'order_payments.payment_id')->where('payments.status', 'confirmed')->select('payments.*')->orderBy('payments.id')->lockForUpdate()->get();
+        $payments = DB::table('order_payments')->where('order_id', $order->id)->join('payments', 'payments.id', '=', 'order_payments.payment_id')->where('payments.status', 'confirmed')->when($paymentId !== null, fn ($query) => $query->where('payments.id', $paymentId))->select('payments.*')->orderBy('payments.id')->lockForUpdate()->get();
         foreach ($payments as $payment) {
             if (DB::table('payment_allocations')->where('invoice_id', $invoiceId)->where('payment_id', $payment->id)->lockForUpdate()->first()) {
                 continue;

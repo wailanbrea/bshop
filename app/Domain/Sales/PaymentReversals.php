@@ -10,8 +10,10 @@ use App\Models\ProductVariant;
 use App\Models\SalesOrder;
 use App\Models\Store;
 use App\Models\User;
+use App\Rules\DecimalAmount;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 
 final class PaymentReversals
 {
@@ -33,14 +35,21 @@ final class PaymentReversals
         if (is_string($input['reason'] ?? null)) {
             $input['reason'] = trim($input['reason']);
         }
-        $data = Validator::make($input, ['request_key' => ['required', 'uuid'], 'version' => ['required', 'integer', 'min:0'], 'reason' => ['required', 'string', 'min:5', 'max:500']])->validate();
+        $data = Validator::make($input, ['request_key' => ['required', 'uuid'], 'version' => ['required', 'integer', 'min:0'], 'reason' => ['required', 'string', 'min:5', 'max:500'], 'corrected_amount' => ['sometimes', 'required', new DecimalAmount]])->validate();
         $key = $data['request_key'];
         unset($data['request_key']);
         $data['version'] = (int) $data['version'];
-        $result = $this->once->run('payments.reverse', $key, [$actor->id, $context->store()->id, $orderId, $paymentId], $data, function () use ($context, $actor) {
+        $corrected = isset($data['corrected_amount']) ? Money::round(DecimalAmount::normalize($data['corrected_amount'])) : null;
+        if ($corrected !== null) {
+            $data['corrected_amount'] = $corrected;
+        }
+        $result = $this->once->run('payments.reverse', $key, [$actor->id, $context->store()->id, $orderId, $paymentId], $data, function () use ($context, $actor, $corrected) {
             $this->sales->authorize($context, $actor, 'sales.view');
             $this->sales->authorize($context, $actor, 'payments.reverse');
-        }, function () use ($context, $orderId, $paymentId, $actor, $data) {
+            if ($corrected !== null) {
+                $this->sales->authorize($context, $actor, 'payments.record');
+            }
+        }, function () use ($context, $orderId, $paymentId, $actor, $data, $corrected, $key) {
             $reference = SalesOrder::where('store_id', $context->store()->id)->findOrFail($orderId);
             $ids = $reference->items()->pluck('variant_id')->all();
             $variants = ProductVariant::withTrashed()->whereIn('id', $ids)->get();
@@ -57,6 +66,9 @@ final class PaymentReversals
             $payment = DB::table('payments')->where('id', $paymentId)->where('store_id', $context->store()->id)->lockForUpdate()->firstOrFail();
             abort_unless($payment->customer_id === $order->customer_id && $payment->currency === $order->currency, 409, 'El contexto del pago requiere conciliación.');
             abort_unless($payment->status === 'confirmed' && ! DB::table('payment_reversals')->where('payment_id', $paymentId)->lockForUpdate()->first(), 409, 'El pago ya no está confirmado o ya fue revertido.');
+            if ($corrected !== null && bccomp($corrected, (string) $payment->amount, 4) === 0) {
+                throw ValidationException::withMessages(['corrected_amount' => 'El importe correcto debe ser distinto al registrado.']);
+            }
             abort_if(DB::table('refunds')->where('original_payment_id', $paymentId)->whereIn('status', ['pending', 'confirmed'])->lockForUpdate()->first(), 409, 'El pago tiene un reembolso pendiente o confirmado.');
             if ($invoice) {
                 abort_if(DB::table('sales_returns')->where('invoice_id', $invoice->id)->lockForUpdate()->first(), 409, 'La factura tiene una devolución; requiere su flujo de conciliación.');
@@ -81,12 +93,25 @@ final class PaymentReversals
                     'event_type' => 'reversal', 'amount_delta' => bcsub('0', $credit, 4), 'event_key' => 'payment-reversal:'.$id, 'occurred_at' => now(), 'created_at' => now()]);
             }
             DB::table('payments')->where('id', $paymentId)->update(['status' => 'reversed', 'updated_at' => now()]);
-            if ($invoice) {
+            $replacementId = null;
+            if ($corrected !== null && bccomp($corrected, '0', 4) > 0) {
+                $pending = OrderSettlement::position($order, $invoice?->id, true)['pending_total'];
+                if (bccomp($corrected, $pending, 4) > 0) {
+                    throw ValidationException::withMessages(['corrected_amount' => 'El importe correcto supera el saldo del pedido.']);
+                }
+                $replacementId = $this->sales->receivePayment($order, $corrected, $payment->payment_method, 'correction:'.$key, $actor, $payment->paid_at);
+            }
+            if ($invoice && $replacementId !== null) {
+                $this->sales->allocatePayments($order, $invoice->id, $replacementId);
+            } elseif ($invoice) {
                 $this->sales->refreshInvoiceBalance($invoice->id);
             }
             $order->lock_version++;
             $order->save();
             $this->audit->record('sales.payment.reversed', $order, after: ['reversal_id' => $id, 'payment_id' => $paymentId, 'amount' => (string) $payment->amount, 'reason' => $data['reason']], actor: $actor);
+            if ($replacementId !== null) {
+                $this->audit->record('sales.payment.corrected', $order, after: ['reversal_id' => $id, 'payment_id' => $paymentId, 'replacement_payment_id' => $replacementId, 'corrected_amount' => $corrected, 'reason' => $data['reason']], actor: $actor);
+            }
 
             return ['order_id' => $orderId, 'reversal_id' => $id];
         });

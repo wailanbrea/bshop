@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import axios from 'axios';
-import { onUnmounted, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import type { BasketDraft, BasketQuote } from '../baskets';
 import { editable as domainEditable, sendNames } from '../baskets';
 import type { SalesProduct, SalesVariant, SavedOrder } from '../sales';
@@ -42,6 +42,9 @@ const emit = defineEmits<{
     returnReceived: [SavedOrder];
     creditApplied: [SavedOrder];
 }>();
+const paymentHistory = ref<InstanceType<typeof PaymentHistory> | null>(null);
+const canCorrectPayment = computed(() => props.permissions.includes('payments.record')
+    && props.permissions.includes('payments.reverse') && !props.order.return_pending && props.order.status !== 'cancelled');
 function editable(order: SavedOrder) { return props.permissions.includes('sales.create') && domainEditable(order); }
 function formatOpenedAt(iso?: string | null): string {
     if (!iso) return '';
@@ -228,7 +231,7 @@ onUnmounted(() => {
             </div>
         </div>
         <ReservationDeadline :order="order" :timezone="timezone" />
-        <PaymentHistory :key="`${root}:${order.id}`" :root="root" :actor-id="actorId" :order="order" :can-reverse="permissions.includes('payments.reverse')&&!order.return_pending" :disabled="busy||dirty" @changed="emit('paymentChanged',$event)" />
+        <PaymentHistory :key="`${root}:${order.id}`" ref="paymentHistory" :root="root" :actor-id="actorId" :order="order" :can-reverse="permissions.includes('payments.reverse')&&!order.return_pending" :can-correct="canCorrectPayment" :disabled="busy||dirty" @changed="emit('paymentChanged',$event)" />
         <SalesReturnReceipt v-if="order.invoice" :key="`return:${root}:${order.id}`" :root="root" :actor-id="actorId" :order="order" :can-receive="permissions.includes('returns.receive')" :can-adjust="permissions.includes('returns.adjust')" :can-refund="permissions.includes('refunds.record')" :can-download="permissions.includes('invoices.view')" :can-reverse-return="permissions.includes('returns.reverse')" :can-reverse-refund="permissions.includes('refunds.reverse')" :can-reverse-adjustment="permissions.includes('adjustments.reverse')" :disabled="busy||dirty" @changed="emit('returnReceived',$event)" />
         <p v-if="order.return_pending" class="notice" role="status">Devolución recibida: ajuste económico pendiente. El saldo original está pendiente de conciliación y el cobro está bloqueado.</p>
         <CreditApplication v-if="order.invoice" :key="`credit:${root}:${order.id}`" :root="root" :actor-id="actorId" :order="order" :can-apply="permissions.includes('credits.apply')" :can-download="permissions.includes('invoices.view')" :can-reverse-credit="permissions.includes('credits.reverse')" :disabled="busy||dirty" @changed="emit('creditApplied',$event)"/>
@@ -305,7 +308,11 @@ onUnmounted(() => {
             @shipping="emit('shipping', $event)"
             @discount="emit('discount', $event)"
             @deposit="emit('action', 'payment')"
-        />
+        >
+            <template #payment-history>
+                <button v-if="canCorrectPayment" type="button" class="text-button" style="display:block;min-height:48px" :disabled="busy || dirty" @click="paymentHistory?.show($event)">Editar abono</button>
+            </template>
+        </BasketSummary>
         <p v-if="previewing" role="status">Calculando total…</p>
         <div class="basket-final-actions">
             <button
