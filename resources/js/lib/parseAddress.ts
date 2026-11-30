@@ -55,13 +55,14 @@ export function parseAddressText(raw: string): ParsedAddressBlock {
         text = text.replace(emailMatch[0], ' ');
     }
 
-    // Extract phone (at least 10 digits or +country)
-    const phoneMatch = text.match(/(?:\+?\d[\d\s().\-]{8,}\d)/);
-    if (phoneMatch) {
+    // Keep phone matches on one line so a ZIP cannot become part of a phone.
+    const phoneMatches = text.matchAll(/(?:\+\d|\(\d|\d)[\d \t().-]{8,}\d/g);
+    for (const phoneMatch of phoneMatches) {
         const digits = phoneMatch[0].replace(/\D+/g, '');
         if (digits.length >= 10 && digits.length <= 15) {
             out.phone = phoneMatch[0].trim();
             text = text.replace(phoneMatch[0], ' ');
+            break;
         }
     }
 
@@ -122,12 +123,21 @@ export function parseAddressText(raw: string): ParsedAddressBlock {
         parts.push(...sub);
     }
 
-    // Classify remaining parts into name, line1, line2, city
-    for (const part of parts) {
-        const looksLikeApt = /^(?:apt|apartment|unit|ste|suite|fl|floor|bldg|lot|lote|bsmt|ph|#)\b/i.test(part);
-        const hasStreetNumber = /^\d+\s+\S/.test(part) || /\b(?:po\s*box|p\.o\.\s*box|calle|ave|avenue|st|street|rd|road|dr|drive|blvd|ln|lane|ct|court|pl|place|way|ter|terrace|pkwy|hwy|cir|circle)\b/i.test(part);
+    // Find the street before classifying text that precedes it as contact data.
+    const isStreet = (part: string) => /^\d+\s+\S/.test(part) || /\b(?:po\s*box|p\.o\.\s*box|calle|ave|avenue|st|street|rd|road|dr|drive|blvd|ln|lane|ct|court|pl|place|way|ter|terrace|pkwy|hwy|cir|circle)\b/i.test(part);
+    const streetIndex = parts.findIndex(isStreet);
+    if (streetIndex > 0) {
+        const contact = parts[streetIndex - 1];
+        if (/^[\p{L}.'’-]+(?:[ \t]+[\p{L}.'’-]+){1,4}$/u.test(contact) && !/^(?:hola|hello|hi|buen[oa]s?)\b/i.test(contact)) {
+            out.name = contact;
+        }
+    }
 
-        if (!out.line1 && hasStreetNumber) {
+    // When no street pattern is recognized, retain the original free-form fallback.
+    for (const part of parts.slice(Math.max(streetIndex, 0))) {
+        const looksLikeApt = /^(?:apt|apartment|unit|ste|suite|fl|floor|bldg|lot|lote|bsmt|ph|#)\b/i.test(part);
+
+        if (!out.line1 && isStreet(part)) {
             const aptInLine = part.match(APT_REGEX);
             if (aptInLine && aptInLine.index && aptInLine.index > 3) {
                 out.line1 = part.slice(0, aptInLine.index).trim().replace(/,+$/, '');
