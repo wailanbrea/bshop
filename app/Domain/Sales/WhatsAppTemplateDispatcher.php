@@ -418,7 +418,7 @@ final class WhatsAppTemplateDispatcher
         );
     }
 
-    public function sendAddressLink(Store $store, Customer $customer, string $shareUrl): array
+    public function sendAddressLink(Store $store, Customer $customer, string $shareUrl, string $businessName): array
     {
         $auto = $this->getAutomations($store->id);
         $rule = $auto['rules']['address_link'] ?? ['enabled' => false, 'template' => 'solicitud_direccion'];
@@ -428,7 +428,7 @@ final class WhatsAppTemplateDispatcher
             'address_link',
             $customer->phone,
             (string) ($rule['template'] ?: 'solicitud_direccion'),
-            [$customer->full_name, $store->name, $shareUrl],
+            [$customer->full_name, $businessName, $shareUrl],
             entityType: 'customer',
             entityId: $customer->id,
         );

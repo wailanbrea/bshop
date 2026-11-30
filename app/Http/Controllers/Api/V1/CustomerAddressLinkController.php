@@ -8,6 +8,7 @@ use App\Domain\Sales\WhatsAppConfiguration;
 use App\Domain\Sales\WhatsAppInboxService;
 use App\Domain\Sales\WhatsAppTemplateDispatcher;
 use App\Http\Controllers\Controller;
+use App\Models\BusinessProfile;
 use App\Models\Customer;
 use App\Models\Store;
 use Carbon\CarbonImmutable;
@@ -21,6 +22,7 @@ class CustomerAddressLinkController extends Controller
     {
         $store = $context->store();
         $customer = Customer::where('store_id', $store->id)->findOrFail($request->route('customer'));
+        $businessName = BusinessProfile::current()->name;
 
         $token = bin2hex(random_bytes(32));
         $expiresAt = now()->addDays(7);
@@ -41,7 +43,7 @@ class CustomerAddressLinkController extends Controller
             $baseUrl = 'https://'.substr($baseUrl, 7);
         }
         $url = $baseUrl.'/s/address/'.$token;
-        $message = "Hola {$customer->full_name}, para coordinar tu envío en {$store->name}, por favor confirma o actualiza tu dirección de entrega aquí:\n{$url}";
+        $message = "Hola {$customer->full_name}, para coordinar tu envío de {$businessName}, por favor confirma o actualiza tu dirección de entrega aquí:\n{$url}";
         $digits = preg_replace('/\D+/', '', (string) $customer->phone);
         $whatsappUrl = ($digits !== '' ? "https://wa.me/{$digits}" : 'https://wa.me/').'?text='.rawurlencode($message);
 
@@ -64,7 +66,7 @@ class CustomerAddressLinkController extends Controller
                         $auto = $dispatcher->getAutomations($store->id);
                         $rule = $auto['rules']['address_link'] ?? null;
                         if (! empty($rule['enabled'])) {
-                            $tplResult = $dispatcher->sendAddressLink($store, $customer, $url);
+                            $tplResult = $dispatcher->sendAddressLink($store, $customer, $url, $businessName);
                             if (($tplResult['status'] ?? null) === 'sent') {
                                 $sentViaApi = true;
                             } else {

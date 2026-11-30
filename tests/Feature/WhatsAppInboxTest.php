@@ -92,6 +92,27 @@ class WhatsAppInboxTest extends TestCase
         $this->assertNull(WhatsAppInboxService::normalizePhone('123'));
     }
 
+    public function test_address_request_uses_the_business_name_in_meta_and_the_manual_message(): void
+    {
+        DB::table('store_whatsapp_configs')->where('store_id', $this->store->id)->update([
+            'automation_rules' => json_encode(['address_link' => ['enabled' => true, 'template' => 'solicitud_direccion']]),
+        ]);
+        Http::preventStrayRequests();
+        Http::fake(['https://graph.facebook.com/*/messages' => Http::response([
+            'messages' => [['id' => 'wamid.address-request']],
+        ])]);
+        $customerId = DB::table('customers')->where('store_id', $this->store->id)->value('id');
+
+        $response = $this->actingAs($this->owner)
+            ->postJson("/api/v1/business/stores/{$this->store->id}/customers/{$customerId}/address-link")
+            ->assertCreated()
+            ->assertJsonPath('data.sent_via_api', true);
+
+        $this->assertStringContainsString('tu envío de Inbox Shop', $response->json('data.message'));
+        Http::assertSent(fn ($request) => $request['template']['name'] === 'solicitud_direccion'
+            && $request['template']['components'][0]['parameters'][1]['text'] === 'Inbox Shop');
+    }
+
     public function test_inbound_message_creates_conversation_links_customer_and_marks_unread(): void
     {
         $this->postWebhook($this->inboundPayload('wamid.TEST1', 'Hola, ¿ya salió mi pedido?'))->assertOk();

@@ -205,7 +205,8 @@ async function openWhatsAppSettings() {
         await new Promise((r) => setTimeout(r, 120));
     }
 }
-const activeBrandName = computed(() => store.value?.name || workspace.value?.business.name || session.value?.business.name || 'BShop');
+const activeBrandName = computed(() => workspace.value?.business.name || session.value?.business.name || 'BShop');
+const operationName = computed(() => store.value?.name || activeBrandName.value);
 watch(activeBrandName, name => { if (name) document.title = `${name} · BShop`; }, { immediate: true });
 const title = computed(() => nav.value.find(n => n.id === page.value)?.label || 'Mi negocio');
 const activeStores = computed(() => workspace.value?.stores.filter(s => s.is_active).length || 0);
@@ -311,7 +312,7 @@ onUnmounted(() => { unlockMenu?.(); if (waPollInterval) clearInterval(waPollInte
                 <p v-if="error" class="notice error" role="alert">{{ error }} <button class="text-button" @click="loadWorkspace">Reintentar</button></p>
                 <div v-if="switching" class="skeleton-grid" aria-label="Cargando negocio" role="status"><div></div><div></div><div></div></div>
                 <template v-else-if="workspace">
-                    <div v-if="!['sales','baskets','history'].includes(page) && !(page==='overview'&&workspace.permissions.includes('sales.view'))" class="page-heading"><div><span class="eyebrow">{{ date }}</span><h1>{{ page === 'overview' ? `Vista general` : title }}</h1><p>{{ page === 'overview' ? `Consulta la operación de ${activeBrandName}.` : `Administra la operación de ${activeBrandName}.` }}</p></div></div>
+                    <div v-if="!['sales','baskets','history'].includes(page) && !(page==='overview'&&workspace.permissions.includes('sales.view'))" class="page-heading"><div><span class="eyebrow">{{ date }}</span><h1>{{ page === 'overview' ? `Vista general` : title }}</h1><p>{{ page === 'overview' ? `Consulta la operación de ${operationName}.` : `Administra la operación de ${operationName}.` }}</p></div></div>
                     <template v-if="page === 'overview'">
                         <SalesControlView v-if="workspace.permissions.includes('sales.view')" :key="store?.id||'none'" :store="store" :business="workspace.business" compact @history="navigate('history')" @open-order="openSavedOrder" />
                         <template v-else>
@@ -419,4 +420,3 @@ onUnmounted(() => { unlockMenu?.(); if (waPollInterval) clearInterval(waPollInte
     white-space: nowrap;
 }
 </style>
-
