@@ -355,7 +355,7 @@ class ShippingController extends Controller
 
         $query = Shipment::with([
             'customer:id,full_name,phone',
-            'order:id,basket_number,grand_total,currency',
+            'order:id,basket_number,grand_total,currency,created_at',
             'events' => fn ($q) => $q->limit(25),
         ])
             ->where('store_id', $storeId)

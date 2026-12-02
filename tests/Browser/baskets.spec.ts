@@ -42,7 +42,7 @@ test('shipping label candidates show payment separately from the label', async (
     await page.route('**/shipping/shipments**', route => route.fulfill({json: {data: []}}));
     const base = {order_kind: 'reservation', shipping_stage: 'without_label', grand_total: '25.0000', currency: 'USD'};
     const orders = [
-        {...base, id: 1, number: '85', paid: true, paid_total: '25.0000', pending_total: '0.0000'},
+        {...base, id: 1, number: '85', paid: true, paid_total: '25.0000', pending_total: '0.0000', created_at: '2026-11-20T12:00:00Z'},
         {...base, id: 2, number: '86', paid: false, paid_total: '10.0000', pending_total: '15.0000', closed: true, invoice_generated: true},
     ];
     await page.route('**/shipping/pending-orders**', route => {
@@ -56,6 +56,7 @@ test('shipping label candidates show payment separately from the label', async (
     const paid = page.getByRole('button', {name: /#85.*Pagado.*Sin etiqueta/});
     const partial = page.getByRole('button', {name: /#86.*Abono parcial.*Factura generada.*Saldo pendiente.*Sin etiqueta/});
     await expect(paid).toBeVisible();
+    await expect(paid.locator('time')).toHaveAttribute('datetime', '2026-11-20T12:00:00Z');
     await expect(partial).toBeVisible();
     const filter = page.getByLabel('Estado de pago');
     await filter.selectOption('paid');
@@ -72,7 +73,7 @@ test('shipping history uses order cards to open one tracking timeline', async ({
     }}}));
     await page.route('**/shipping/pending-orders**', route => route.fulfill({json: {data: []}}));
     await page.route('**/shipping/shipments**', route => route.fulfill({json: {data: [
-        {id: 10, order_id: 1, order: {id: 1, basket_number: '85'}, status: 'purchased', mode: 'production', tracking_status: 'in_transit', tracking_code: 'QA-10', events: [
+        {id: 10, order_id: 1, order: {id: 1, basket_number: '85', created_at: '2026-11-20T12:00:00Z'}, status: 'purchased', mode: 'production', tracking_status: 'in_transit', tracking_code: 'QA-10', events: [
             {id: 11, status: 'in_transit', event_type: 'tracker.updated', payload: {detail: {message: 'Paquete recibido por el transportista'}}},
         ]},
         {id: 20, order_id: null, status: 'purchased', mode: 'production', tracking_status: 'pre_transit', events: []},
@@ -82,7 +83,9 @@ test('shipping history uses order cards to open one tracking timeline', async ({
     await page.getByRole('button', {name: 'Historial y rastreo'}).click();
     const grid = page.getByRole('region', {name: 'Envíos del historial'});
     await expect(page.getByRole('heading', {name: 'Eventos de rastreo'})).toHaveCount(0);
-    await grid.getByRole('button', {name: /Pedido #85/}).click();
+    const order = grid.getByRole('button', {name: /Pedido #85/});
+    await expect(order.locator('time')).toHaveAttribute('datetime', '2026-11-20T12:00:00Z');
+    await order.click();
     await expect(page.getByRole('heading', {name: 'Rastreo · Pedido #85'})).toBeFocused();
     await expect(page.getByText('Paquete recibido por el transportista')).toBeVisible();
     await grid.getByRole('button', {name: /Envío manual #20/}).click();

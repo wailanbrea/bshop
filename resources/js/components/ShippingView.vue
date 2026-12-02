@@ -125,7 +125,7 @@ type ShipmentRecord = {
     purchased_at: string | null;
     created_at: string | null;
     customer?: { id: number; full_name: string; phone: string | null } | null;
-    order?: { id: number; basket_number: string | null; grand_total: string; currency: string } | null;
+    order?: { id: number; basket_number: string | null; grand_total: string; currency: string; created_at?: string | null } | null;
     events?: ShipmentEventItem[];
 };
 
@@ -255,7 +255,7 @@ function eventSummary(ev: ShipmentEventItem): { message: string; location: strin
     return { message: String(message), location };
 }
 
-function formatEventDate(iso: string | null): string {
+function formatDateTime(iso: string | null): string {
     if (!iso) return '—';
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('es');
@@ -936,6 +936,9 @@ onMounted(async () => {
                             <span class="ship-price">{{ amount(order.grand_total, order.currency) }}</span>
                         </div>
                         <span class="ship-order-name">{{ order.customer?.full_name || 'Sin cliente' }}</span>
+                        <small v-if="order.created_at" class="muted">
+                            Creado: <time :datetime="order.created_at">{{ formatDateTime(order.created_at) }}</time>
+                        </small>
                         <div class="ship-order-badges">
                             <span class="ship-mini-pill" :class="order.paid ? 'is-prod' : 'is-warn'">
                                 {{ order.paid ? 'Pagado' : Number(order.paid_total) > 0 ? 'Abono parcial' : 'Pendiente de pago' }}
@@ -1160,6 +1163,9 @@ onMounted(async () => {
                     >
                         <small>{{ shipment.mode === 'production' ? 'Producción' : 'Pruebas' }} · Etiqueta #{{ shipment.id }}</small>
                         <strong class="basket-number">{{ shipmentReference(shipment) }}</strong>
+                        <small v-if="shipment.order?.created_at" class="muted">
+                            Pedido creado: <time :datetime="shipment.order.created_at">{{ formatDateTime(shipment.order.created_at) }}</time>
+                        </small>
                         <strong class="basket-customer-name">{{ shipment.customer?.full_name || shipment.to_address?.name || 'Destinatario' }}</strong>
                         <span v-if="shipment.carrier">{{ shipment.carrier }} {{ shipment.service }}</span>
                         <span class="basket-flags"><span>{{ shipmentStatus(shipment) }}</span></span>
@@ -1205,7 +1211,7 @@ onMounted(async () => {
                             <li v-for="ev in selectedHistoryShipment.events" :key="ev.id" class="ship-timeline-item">
                                 <div class="ship-timeline-head">
                                     <span class="ship-pill is-neutral">{{ trackingLabels[ev.status || ''] || ev.status || ev.event_type }}</span>
-                                    <small class="muted">{{ formatEventDate(ev.received_at) }}</small>
+                                    <small class="muted">{{ formatDateTime(ev.received_at) }}</small>
                                 </div>
                                 <p class="ship-timeline-msg">{{ eventSummary(ev).message }}</p>
                                 <small v-if="eventSummary(ev).location" class="muted">{{ eventSummary(ev).location }}</small>

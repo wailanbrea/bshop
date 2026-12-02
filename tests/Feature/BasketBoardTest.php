@@ -87,6 +87,9 @@ class BasketBoardTest extends TestCase
             'tracker' => ['id' => 'trk_first', 'status' => 'pre_transit'],
         ])]);
         $this->postJson("$root/shipments/{$first->id}/buy", ['rate_id' => 'rate_one'])->assertOk()->assertJsonPath('data.status', 'purchased');
+        $this->getJson("$root/shipments?status=purchased")->assertOk()
+            ->assertJsonPath('data.0.order.id', $id)
+            ->assertJsonPath('data.0.order.created_at', \App\Models\SalesOrder::findOrFail($id)->created_at->toJSON());
         $this->postJson("$root/shipments/{$first->id}/buy", ['rate_id' => 'rate_one'])->assertOk();
         $this->postJson("$root/shipments/{$second->id}/buy", ['rate_id' => 'rate_two'])->assertConflict();
         Http::assertSentCount(1);

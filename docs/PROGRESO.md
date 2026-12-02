@@ -5,6 +5,12 @@ del propietario. Los registros anteriores al apartado de conversión conservan
 la evidencia histórica; sus pruebas multiempresa no describen la versión actual.
 Consultar `ARQUITECTURA_VIGENTE.md` y el último registro antes de continuar.
 
+### 2026-12-02 — Fecha de creación en Envíos
+
+Las tarjetas de cotización e historial muestran cuándo se creó el pedido
+vinculado. Verificación: `npm run build`, 7 pruebas de `BasketBoard` en
+SQLite `:memory:` y 12 pruebas de Envíos en seis perfiles de navegador.
+
 ### 2026-12-02 — Orden y filtro por pago en Envíos
 
 «Cotizar y comprar» muestra los pedidos pagados primero, del más reciente
