@@ -8,6 +8,13 @@ final class CreditPools
 {
     public static function allocations(int $orderId, int $invoiceId, bool $lock = false)
     {
+        return self::allocationQuery($lock)->where('a.invoice_id', $invoiceId)
+            ->where(fn ($q) => $q->where('c.target_order_id', $orderId)
+                ->orWhere(fn ($legacy) => $legacy->whereNull('c.id')->where('op.order_id', $orderId)))->select('a.*');
+    }
+
+    public static function allocationQuery(bool $lock = false)
+    {
         return DB::table('payment_allocations as a')->join('payments as p', 'p.id', '=', 'a.payment_id')->leftJoin('order_payments as op', 'op.payment_id', '=', 'a.payment_id')->leftJoin('credit_applications as c', 'c.payment_allocation_id', '=', 'a.id')
             ->whereNotExists(function ($q) use ($lock) {
                 $q->selectRaw('1')->from('credit_application_reversals as v')->whereColumn('v.credit_application_id', 'c.id');
@@ -15,7 +22,7 @@ final class CreditPools
                     $q->lockForUpdate();
                 }
             })
-            ->where('a.invoice_id', $invoiceId)->where('p.status', 'confirmed')->where(fn ($q) => $q->where('c.target_order_id', $orderId)->orWhere(fn ($legacy) => $legacy->whereNull('c.id')->where('op.order_id', $orderId)))->select('a.*');
+            ->where('p.status', 'confirmed');
     }
 
     public static function used(int $releaseId, bool $lock = false): string

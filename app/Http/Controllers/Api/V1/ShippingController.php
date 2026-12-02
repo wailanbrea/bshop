@@ -191,6 +191,7 @@ class ShippingController extends Controller
         if (! in_array($filter, ['without_label', 'with_label', 'shipped', 'all'], true)) {
             $filter = 'without_label';
         }
+        $payment = $request->query('payment');
 
         $baseQuery = fn () => SalesOrder::where('store_id', $storeId)
             ->whereIn('status', ['confirmed', 'fulfilled', 'reserved']);
@@ -219,7 +220,7 @@ class ShippingController extends Controller
             }
         };
 
-        $query = $baseQuery()->with('customer:id,full_name,phone,email,address,shipping_address')->orderByDesc('id');
+        $query = $baseQuery();
         $applyFilter($query, $filter);
 
         if ($q !== '') {
@@ -230,10 +231,19 @@ class ShippingController extends Controller
             });
         }
 
-        $orderRows = $query->select('orders.*')
+        $query->select('orders.*')
             ->selectSub(DB::query()->selectRaw('1')->where($dispatched), 'is_dispatched')
-            ->selectSub(DB::table('invoice_orders')->select('invoice_id')->whereColumn('order_id', 'orders.id'), 'invoice_id')
-            ->limit(60)->get();
+            ->selectSub(DB::table('invoice_orders')->select('invoice_id')->whereColumn('order_id', 'orders.id'), 'invoice_id');
+        $balances = OrderSettlement::withPaymentAmounts($query->toBase());
+        $ranked = DB::query()->fromSub($balances, 'balances')->select('balances.*')
+            ->selectRaw('CASE WHEN paid_total >= net_total AND (invoice_id IS NOT NULL OR grand_total > 0) THEN 1 ELSE 0 END AS is_paid');
+        $ordersQuery = SalesOrder::query()->fromSub($ranked, 'orders')
+            ->withCasts(['paid_total' => 'decimal:4', 'net_total' => 'decimal:4'])
+            ->with('customer:id,full_name,phone,email,address,shipping_address');
+        if (in_array($payment, ['paid', 'pending'], true)) {
+            $ordersQuery->where('is_paid', $payment === 'paid' ? 1 : 0);
+        }
+        $orderRows = $ordersQuery->orderByDesc('is_paid')->orderByDesc('id')->limit(60)->get();
         $orderIds = $orderRows->pluck('id')->all();
         $invoiceDeliveries = DB::table('invoice_deliveries')
             ->whereIn('invoice_id', $orderRows->pluck('invoice_id')->filter()->unique())
@@ -252,7 +262,7 @@ class ShippingController extends Controller
         $orders = $orderRows->map(function (SalesOrder $order) use ($latestShipments, $invoiceDeliveries) {
             $customer = $order->customer;
             $shipping = is_array($customer?->shipping_address) ? $customer->shipping_address : [];
-            $position = OrderSettlement::position($order, $order->invoice_id);
+            $pending = bcsub($order->net_total, $order->paid_total, 4);
             /** @var Shipment|null $latest */
             $latest = $latestShipments->get($order->id);
 
@@ -271,9 +281,9 @@ class ShippingController extends Controller
                 'closed' => (bool) $order->closed_at,
                 'invoice_generated' => $order->invoice_id !== null,
                 'invoice_sent' => in_array($invoiceDeliveries->get($order->invoice_id)?->status, ['sent', 'delivered', 'read'], true),
-                'paid' => OrderSettlement::isPaid($order, $order->invoice_id, $position['pending_total']),
-                'paid_total' => $position['paid_total'],
-                'pending_total' => $position['pending_total'],
+                'paid' => (bool) $order->is_paid,
+                'paid_total' => $order->paid_total,
+                'pending_total' => bccomp($pending, '0', 4) > 0 ? $pending : '0.0000',
                 'shipping_stage' => $shippingStage,
                 'grand_total' => (string) $order->grand_total,
                 'shipping_total' => (string) $order->shipping_total,

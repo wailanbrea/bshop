@@ -2,6 +2,7 @@
 
 namespace App\Domain\Sales;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 final class OrderSettlement
@@ -10,6 +11,37 @@ final class OrderSettlement
     {
         return $order->status !== 'cancelled' && $pending === '0.0000'
             && ($invoiceId !== null || bccomp((string) $order->grand_total, '0', 4) > 0);
+    }
+
+    /** Project the same payment and return amounts as position(), for sorting and filtering order lists. */
+    public static function withPaymentAmounts(Builder $orders): Builder
+    {
+        $received = DB::table('order_payments as op')->join('payments as p', 'p.id', '=', 'op.payment_id')
+            ->whereColumn('op.order_id', 'orders.id')->where('p.status', 'confirmed')
+            ->selectRaw('COALESCE(SUM(p.amount), 0)');
+        $refunds = RefundState::effective(DB::table('refunds as r')
+            ->leftJoin('sales_return_receipts as c', 'c.sales_return_id', '=', 'r.sales_return_id')
+            ->leftJoin('order_payments as op', 'op.payment_id', '=', 'r.original_payment_id')
+            ->where('r.status', 'confirmed')
+            ->where(fn ($q) => $q->whereColumn('c.order_id', 'orders.id')
+                ->orWhere(fn ($legacy) => $legacy->whereNull('r.sales_return_id')->whereColumn('op.order_id', 'orders.id'))), 'r')
+            ->selectRaw('COALESCE(SUM(r.amount), 0)');
+        $allocations = CreditPools::allocationQuery()->whereColumn('a.invoice_id', 'orders.invoice_id')
+            ->where(fn ($q) => $q->whereColumn('c.target_order_id', 'orders.id')
+                ->orWhere(fn ($legacy) => $legacy->whereNull('c.id')->whereColumn('op.order_id', 'orders.id')))
+            ->selectRaw('COALESCE(SUM(a.amount), 0)');
+        $releases = AdjustmentState::releases(DB::table('payment_allocation_releases as r')
+            ->join('payments as p', 'p.id', '=', 'r.payment_id')->where('p.status', 'confirmed')
+            ->whereColumn('r.order_id', 'orders.id')->whereColumn('r.invoice_id', 'orders.invoice_id'), 'r')
+            ->selectRaw('COALESCE(SUM(r.amount), 0)');
+        $credits = AdjustmentState::effective(DB::table('return_adjustments')->whereColumn('order_id', 'orders.id'))
+            ->selectRaw('COALESCE(SUM(amount), 0)');
+
+        return DB::query()->fromSub($orders, 'orders')->select('orders.*')
+            ->selectRaw("ROUND(grand_total - ({$credits->toSql()}), 4) AS net_total", $credits->getBindings())
+            ->selectRaw("ROUND(CASE WHEN invoice_id IS NULL THEN ({$received->toSql()}) - ({$refunds->toSql()})
+                ELSE ({$allocations->toSql()}) - ({$releases->toSql()}) END, 4) AS paid_total",
+                array_merge($received->getBindings(), $refunds->getBindings(), $allocations->getBindings(), $releases->getBindings()));
     }
 
     public static function sum($values): string

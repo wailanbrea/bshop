@@ -173,6 +173,8 @@ const testingConnection = ref(false);
 // Pending orders & quote state
 const pendingOrders = ref<PendingOrder[]>([]);
 const orderFilter = ref<'without_label' | 'with_label' | 'shipped' | 'all'>('without_label');
+const paymentFilter = ref<'all' | 'paid' | 'pending'>('all');
+let pendingOrdersRequest = 0;
 const orderCounts = ref({ without_label: 0, with_label: 0, shipped: 0, all: 0 });
 const orderSearch = ref('');
 const selectedOrderId = ref<number | null>(null);
@@ -537,19 +539,22 @@ async function loadSettings(autoSwitchTab = false) {
 
 async function loadPendingOrders() {
     if (!root.value) return;
+    const request = ++pendingOrdersRequest;
     try {
         const res = await api.get(`${root.value}/pending-orders`, {
             params: {
                 filter: orderFilter.value,
+                payment: paymentFilter.value,
                 q: orderSearch.value.trim() || undefined,
             },
         });
+        if (request !== pendingOrdersRequest) return;
         pendingOrders.value = Array.isArray(res.data?.data) ? res.data.data : [];
         if (res.data?.counts) {
             orderCounts.value = res.data.counts;
         }
     } catch (e) {
-        error.value = errorMessage(e);
+        if (request === pendingOrdersRequest) error.value = errorMessage(e);
     }
 }
 
@@ -846,7 +851,7 @@ async function copyText(val: string, label: string) {
     }
 }
 
-watch(orderFilter, () => loadPendingOrders());
+watch([orderFilter, paymentFilter], () => loadPendingOrders());
 watch([historyStatus, historyMode, historyTracking, historyCarrier], () => loadHistory(1));
 watch(() => props.store?.id, async () => {
     await loadSettings(true);
@@ -909,6 +914,12 @@ onMounted(async () => {
                         Todos ({{ orderCounts.all }})
                     </button>
                 </div>
+                <label for="ship-payment-filter">Estado de pago</label>
+                <select id="ship-payment-filter" v-model="paymentFilter" class="ship-payment-filter">
+                    <option value="all">Todos los pagos</option>
+                    <option value="paid">Pagados</option>
+                    <option value="pending">Pendientes de pago, incluidos abonos</option>
+                </select>
                 <input v-model="orderSearch" type="search" placeholder="Buscar pedido o cliente…" @input="loadPendingOrders" />
                 <div v-if="!pendingOrders.length" class="muted ship-empty">No hay pedidos en este filtro. Puedes cambiar de filtro o crear un envío manual.</div>
                 <div v-else class="ship-order-list">
@@ -1313,6 +1324,7 @@ onMounted(async () => {
 .ship-filter-pill { padding: 5px 10px; border-radius: 999px; border: 1px solid #dfd8f0; background: #faf8ff; color: #4d4264; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .ship-filter-pill.active { background: #6435ed; border-color: #6435ed; color: #fff; }
 .ship-order-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 3px; }
+.ship-payment-filter { min-height: 48px; font-size: 1rem; }
 .ship-mini-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .ship-mini-pill.is-test { background: #f2ebff; color: #532ea8; }
 .ship-mini-pill.is-prod { background: #e8f8f0; color: #1c6b45; }

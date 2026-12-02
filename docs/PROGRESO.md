@@ -5,6 +5,16 @@ del propietario. Los registros anteriores al apartado de conversión conservan
 la evidencia histórica; sus pruebas multiempresa no describen la versión actual.
 Consultar `ARQUITECTURA_VIGENTE.md` y el último registro antes de continuar.
 
+### 2026-12-02 — Orden y filtro por pago en Envíos
+
+«Cotizar y comprar» muestra los pedidos pagados primero, del más reciente
+al más antiguo dentro de cada grupo. El filtro «Estado de pago» se combina
+con la búsqueda y el estado de la etiqueta antes de limitar los resultados.
+
+Verificación local: `npm run build`; 12 pruebas de navegador en seis perfiles
+con `BSHOP_BROWSER_OFFLINE=1`; PHPUnit en SQLite `:memory:`: 65 de 66 pruebas
+correctas, con el fallo preexistente de crédito entre sucursales.
+
 ### 2026-12-01 — Estado de pago en Envíos
 
 Las tarjetas de «Cotizar y comprar» muestran el pago y el saldo del pedido,

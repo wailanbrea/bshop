@@ -41,16 +41,29 @@ test('shipping label candidates show payment separately from the label', async (
     }}}));
     await page.route('**/shipping/shipments**', route => route.fulfill({json: {data: []}}));
     const base = {order_kind: 'reservation', shipping_stage: 'without_label', grand_total: '25.0000', currency: 'USD'};
-    await page.route('**/shipping/pending-orders**', route => route.fulfill({json: {data: [
+    const orders = [
         {...base, id: 1, number: '85', paid: true, paid_total: '25.0000', pending_total: '0.0000'},
         {...base, id: 2, number: '86', paid: false, paid_total: '10.0000', pending_total: '15.0000', closed: true, invoice_generated: true},
-    ]}}));
+    ];
+    await page.route('**/shipping/pending-orders**', route => {
+        const params = new URL(route.request().url()).searchParams;
+        const payment = params.get('payment');
+        const filtered = orders.filter(order => payment === 'paid' ? order.paid : payment === 'pending' ? !order.paid : true);
+        return route.fulfill({json: {data: params.get('filter') === 'without_label' ? filtered : []}});
+    });
 
     await page.goto('/app/envios');
     const paid = page.getByRole('button', {name: /#85.*Pagado.*Sin etiqueta/});
     const partial = page.getByRole('button', {name: /#86.*Abono parcial.*Factura generada.*Saldo pendiente.*Sin etiqueta/});
     await expect(paid).toBeVisible();
     await expect(partial).toBeVisible();
+    const filter = page.getByLabel('Estado de pago');
+    await filter.selectOption('paid');
+    await expect(paid).toBeVisible();
+    await expect(partial).toHaveCount(0);
+    await filter.selectOption('pending');
+    await expect(partial).toBeVisible();
+    await expect(paid).toHaveCount(0);
 });
 
 test('shipping history uses order cards to open one tracking timeline', async ({page, board: _state}) => {

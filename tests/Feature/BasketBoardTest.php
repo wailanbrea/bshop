@@ -226,5 +226,12 @@ class BasketBoardTest extends TestCase
         $this->postJson("$order/payment", ['version' => 3, 'request_key' => (string) Str::uuid(), 'amount' => '15', 'payment_method' => 'cash'])->assertOk();
         $this->getJson($shipping)->assertOk()->assertJsonPath('data.0.paid', true)
             ->assertJsonPath('data.0.pending_total', '0.0000')->assertJsonPath('data.0.shipping_stage', 'without_label');
+
+        $newer = $this->basket(Customer::factory()->create(['store_id' => $this->store]));
+        $this->edit($newer, 0, '1')->assertOk();
+        $this->postJson($this->root()."/sales/orders/$newer/payment", ['version' => 1, 'request_key' => (string) Str::uuid(), 'amount' => '5', 'payment_method' => 'cash'])->assertOk();
+        $this->getJson($shipping)->assertOk()->assertJsonPath('data.0.id', $id)->assertJsonPath('data.1.id', $newer);
+        $this->getJson($shipping.'&payment=paid')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $id);
+        $this->getJson($shipping.'&payment=pending')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $newer);
     }
 }
