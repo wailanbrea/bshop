@@ -35,6 +35,28 @@ const test=base.extend<{board:{orders:SavedOrder[];writes:any[];lost:boolean;con
 test.use({serviceWorkers: 'block'});
 async function board(page:import('@playwright/test').Page){await page.goto('/app/apartados');await expect(page.getByRole('heading',{name:'Tablero de Apartados',exact:true})).toBeVisible();await expect(page.locator('.basket-card')).toHaveCount(2);}
 
+test('shipping WhatsApp automation can be enabled and disabled', async ({page, board: _state}) => {
+    const saved: boolean[] = [];
+    await page.route('**/whatsapp/automations', route => {
+        if (route.request().method() === 'PATCH') {
+            saved.push(route.request().postDataJSON().rules.shipping_label_ready.enabled);
+        }
+        return route.fulfill({json: {data: {whatsapp: {ready: true}}}});
+    });
+    await board(page);
+    if ((page.viewportSize()?.width || 0) < 768) await page.getByRole('button', {name: 'Abrir menú', exact: true}).click();
+    await page.getByRole('button', {name: 'Configuración', exact: true}).click();
+    const panel = page.getByRole('region', {name: 'Automatizaciones de WhatsApp por tienda'});
+    const toggle = panel.getByRole('checkbox', {name: /Guía de envío por WhatsApp/});
+    await expect(toggle).not.toBeChecked();
+    for (const enabled of [true, false]) {
+        await toggle.setChecked(enabled);
+        await panel.getByRole('button', {name: 'Guardar automatizaciones'}).click();
+        await expect(panel.getByRole('status')).toContainText('guardadas');
+    }
+    expect(saved).toEqual([true, false]);
+});
+
 test('shipping label candidates show payment separately from the label', async ({page, board: _state}) => {
     await page.route('**/shipping/settings', route => route.fulfill({json: {data: {
         mode: 'production', active_key_configured: true, label_format: 'PDF', label_size: '4x6', package_presets: [],
@@ -68,15 +90,21 @@ test('shipping label candidates show payment separately from the label', async (
 });
 
 test('shipping history uses order cards to open one tracking timeline', async ({page, board: _state}) => {
+    await page.addInitScript(() => {
+        window.open = (url) => {
+            document.documentElement.dataset.whatsappUrl = String(url);
+            return null;
+        };
+    });
     await page.route('**/shipping/settings', route => route.fulfill({json: {data: {
         mode: 'production', active_key_configured: true, label_format: 'PDF', label_size: '4x6', package_presets: [],
     }}}));
     await page.route('**/shipping/pending-orders**', route => route.fulfill({json: {data: []}}));
     await page.route('**/shipping/shipments**', route => route.fulfill({json: {data: [
-        {id: 10, order_id: 1, order: {id: 1, basket_number: '85', created_at: '2026-11-20T12:00:00Z'}, status: 'purchased', mode: 'production', tracking_status: 'in_transit', tracking_code: 'QA-10', events: [
+        {id: 10, order_id: 1, order: {id: 1, basket_number: '85', created_at: '2026-11-20T12:00:00Z'}, status: 'purchased', mode: 'production', tracking_status: 'in_transit', tracking_code: 'QA-10', tracker_public_url: 'https://example.test/rastreo', events: [
             {id: 11, status: 'in_transit', event_type: 'tracker.updated', payload: {detail: {message: 'Paquete recibido por el transportista'}}},
         ]},
-        {id: 20, order_id: null, status: 'purchased', mode: 'production', tracking_status: 'pre_transit', events: []},
+        {id: 20, order_id: null, status: 'purchased', mode: 'production', tracking_status: 'pre_transit', tracking_code: 'QA-20', events: []},
     ], meta: {current_page: 1, last_page: 1}}}));
 
     await page.goto('/app/envios');
@@ -88,9 +116,15 @@ test('shipping history uses order cards to open one tracking timeline', async ({
     await order.click();
     await expect(page.getByRole('heading', {name: 'Rastreo · Pedido #85'})).toBeFocused();
     await expect(page.getByText('Paquete recibido por el transportista')).toBeVisible();
+    await page.getByRole('button', {name: 'WhatsApp', exact: true}).click();
+    const message = async () => new URL((await page.locator('html').getAttribute('data-whatsapp-url'))!).searchParams.get('text');
+    expect(await message()).toContain('Tu pedido ha sido enviado.\nEsta es tu guía de envío: QA-10\nPuedes consultar su estado desde este enlace: https://example.test/rastreo');
     await grid.getByRole('button', {name: /Envío manual #20/}).click();
     await expect(page.getByRole('heading', {name: 'Rastreo · Envío manual #20'})).toBeFocused();
     await expect(page.getByText('Paquete recibido por el transportista')).toHaveCount(0);
+    await page.getByRole('button', {name: 'WhatsApp', exact: true}).click();
+    expect(await message()).toContain('Tu pedido ya tiene guía de envío.\nEsta es tu guía de envío: QA-20');
+    expect(await message()).not.toContain('desde este enlace');
 });
 
 test('bulk basket status reports rejected rows without applying successful rows again', async ({page, board: state}) => {

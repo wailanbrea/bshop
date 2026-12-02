@@ -71,20 +71,33 @@ class BasketBoardTest extends TestCase
         $this->edit($id, 0, '1')->assertOk();
         $root = $this->root().'/shipping';
         $secret = 'shipping-webhook-fixture-secret';
+        DB::table('store_whatsapp_configs')->updateOrInsert(['store_id' => $this->store], [
+            'enabled' => true,
+            'phone_number_id' => '123456789',
+            'template' => 'factura_cliente',
+            'language' => 'es',
+            'graph_version' => 'v25.0',
+            'body_fields' => '["customer_name","invoice_number","total"]',
+            'access_token_encrypted' => Crypt::encryptString('fixture-whatsapp-token'),
+            'app_secret_encrypted' => Crypt::encryptString('fixture-app-secret'),
+            'verify_token_encrypted' => Crypt::encryptString('fixture-verify-token'),
+            'automation_rules' => json_encode(['shipping_label_ready' => ['enabled' => true]]),
+        ]);
         DB::table('shipping_settings')->insert([
             'store_id' => $this->store,
             'mode' => 'production',
             'production_api_key_encrypted' => Crypt::encryptString('fixture-key'),
             'webhook_secret_encrypted' => Crypt::encryptString($secret),
         ]);
-        $first = Shipment::create(['store_id' => $this->store, 'order_id' => $id, 'mode' => 'production', 'status' => 'quoted', 'easypost_shipment_id' => 'shp_first']);
+        $first = Shipment::create(['store_id' => $this->store, 'order_id' => $id, 'mode' => 'production', 'status' => 'quoted', 'easypost_shipment_id' => 'shp_first', 'to_address' => ['name' => 'Cliente QA', 'phone' => '+12025550123']]);
         $second = Shipment::create(['store_id' => $this->store, 'order_id' => $id, 'mode' => 'production', 'status' => 'quoted', 'easypost_shipment_id' => 'shp_second']);
         Http::preventStrayRequests();
-        Http::fake(['https://api.easypost.com/v2/shipments/shp_first/buy' => Http::response([
+        Http::fake(['https://graph.facebook.com/*/messages' => Http::response(['messages' => [['id' => 'wamid.qa']]]),
+            'https://api.easypost.com/v2/shipments/shp_first/buy' => Http::response([
             'postage_label' => ['label_pdf_url' => 'https://example.test/label.pdf'],
             'selected_rate' => ['id' => 'rate_one'],
             'tracking_code' => 'test-tracking-code',
-            'tracker' => ['id' => 'trk_first', 'status' => 'pre_transit'],
+            'tracker' => ['id' => 'trk_first', 'status' => 'pre_transit', 'public_url' => 'https://example.test/rastreo'],
         ])]);
         $this->postJson("$root/shipments/{$first->id}/buy", ['rate_id' => 'rate_one'])->assertOk()->assertJsonPath('data.status', 'purchased');
         $this->getJson("$root/shipments?status=purchased")->assertOk()
@@ -92,7 +105,10 @@ class BasketBoardTest extends TestCase
             ->assertJsonPath('data.0.order.created_at', \App\Models\SalesOrder::findOrFail($id)->created_at->toJSON());
         $this->postJson("$root/shipments/{$first->id}/buy", ['rate_id' => 'rate_one'])->assertOk();
         $this->postJson("$root/shipments/{$second->id}/buy", ['rate_id' => 'rate_two'])->assertConflict();
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
+        Http::assertSent(fn ($request) => str_starts_with($request->url(), 'https://graph.facebook.com/')
+            && $request['template']['name'] === 'guia_envio_lista'
+            && array_column($request['template']['components'][0]['parameters'], 'text') === ['Cliente QA', 'test-tracking-code', 'https://example.test/rastreo']);
         $this->assertDatabaseHas('orders', ['id' => $id, 'shipped_at' => null]);
         // Earlier versions wrote shipped_at at purchase even without a carrier scan.
         DB::table('orders')->where('id', $id)->update(['shipped_at' => now()]);

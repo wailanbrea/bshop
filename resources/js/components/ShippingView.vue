@@ -785,8 +785,13 @@ async function refreshTracking(shipment: ShipmentRecord) {
 function openWhatsAppTracking(shipment: ShipmentRecord) {
     const phoneDigits = (shipment.customer?.phone || shipment.to_address?.phone || '').replace(/\D+/g, '');
     const name = shipment.customer?.full_name || shipment.to_address?.name || '';
-    const link = shipment.tracker_public_url ? `\nRastreo: ${shipment.tracker_public_url}` : '';
-    const msg = `Hola ${name}, tu pedido ya tiene guía de envío (${shipment.carrier || ''} ${shipment.service || ''}).\nTracking: ${shipment.tracking_code || ''}${link}`;
+    const dispatched = shipment.mode === 'production' && [
+        'in_transit', 'out_for_delivery', 'delivered', 'available_for_pickup', 'return_to_sender',
+    ].includes(shipment.tracking_status || '');
+    const status = dispatched ? 'Tu pedido ha sido enviado.' : 'Tu pedido ya tiene guía de envío.';
+    const carrier = shipment.carrier ? ` (${shipment.carrier})` : '';
+    const link = shipment.tracker_public_url ? `\nPuedes consultar su estado desde este enlace: ${shipment.tracker_public_url}` : '';
+    const msg = `${name ? `Hola, ${name}.` : 'Hola.'}\n${status}\nEsta es tu guía de envío${carrier}: ${shipment.tracking_code}${link}`;
     const base = phoneDigits ? `https://wa.me/${phoneDigits}` : 'https://wa.me/';
     window.open(`${base}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
 }
@@ -983,8 +988,8 @@ onMounted(async () => {
                         <a v-if="purchasedShipment.tracker_public_url" :href="purchasedShipment.tracker_public_url" target="_blank" rel="noopener noreferrer" class="button secondary">
                             Ver rastreo
                         </a>
-                        <button type="button" class="button secondary" @click="openWhatsAppTracking(purchasedShipment)">
-                            Enviar por WhatsApp
+                        <button v-if="purchasedShipment.tracking_code" type="button" class="button secondary" @click="openWhatsAppTracking(purchasedShipment)">
+                            Compartir guía por WhatsApp
                         </button>
                     </div>
                 </article>

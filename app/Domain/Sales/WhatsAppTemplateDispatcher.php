@@ -6,6 +6,7 @@ use App\Domain\Business\AuditTrailService;
 use App\Models\BusinessProfile;
 use App\Models\Customer;
 use App\Models\SalesOrder;
+use App\Models\Shipment;
 use App\Models\Store;
 use App\Models\User;
 use Carbon\CarbonImmutable;
@@ -28,6 +29,7 @@ final class WhatsAppTemplateDispatcher
             'auto_apartado' => ['enabled' => false, 'template' => 'auto_apartado'],
             'payment_receipt' => ['enabled' => false, 'template' => 'recibo_abono'],
             'order_dispatched' => ['enabled' => false, 'template' => 'pedido_despachado'],
+            'shipping_label_ready' => ['enabled' => false, 'template' => 'guia_envio_lista'],
             'receivables_reminder' => ['enabled' => false, 'template' => 'recordatorio_saldo'],
             'expiry_warning' => ['enabled' => false, 'template' => 'apartado_por_vencer', 'hours_before' => 24],
             'weekly_close_pdf' => ['enabled' => false, 'template' => 'cuenta_semanal_pdf'],
@@ -255,6 +257,12 @@ final class WhatsAppTemplateDispatcher
                 ltrim($get(1), '#'),
                 $get(2),
             ),
+            'guia_envio_lista' => sprintf(
+                "Hola %s, tu pedido ya tiene guía de envío.\nEsta es tu guía de envío: %s.\nPuedes consultar su estado desde este enlace: %s\nGracias por tu compra.",
+                $get(0),
+                $get(1),
+                $get(2),
+            ),
             'recordatorio_saldo' => sprintf(
                 'Hola %s, te recordamos que tienes un saldo pendiente de %s en %s (ref. %s).',
                 $get(0),
@@ -370,6 +378,29 @@ final class WhatsAppTemplateDispatcher
             entityId: (int) $order->id,
             cooldownHours: 1,
         );
+    }
+
+    public function notifyShippingLabelReady(Shipment $shipment): void
+    {
+        if ($shipment->mode !== 'production' || $shipment->status !== 'purchased' || ! Schema::hasTable('store_whatsapp_configs')) {
+            return;
+        }
+        $event = 'shipping_label_ready';
+        $rule = $this->getAutomations($shipment->store_id)['rules'][$event];
+        if (! $rule['enabled']) {
+            return;
+        }
+        $phone = $shipment->customer?->phone ?: ($shipment->to_address['phone'] ?? null);
+        $name = $shipment->customer?->full_name ?: ($shipment->to_address['name'] ?? null) ?: 'cliente';
+        if (! $shipment->tracking_code || ! $shipment->tracker_public_url) {
+            $this->recordLog($shipment->store_id, $event, 'shipment', $shipment->id,
+                WhatsAppInboxService::normalizePhone($phone) ?? 'invalid', $rule['template'], 'skipped', null, 'tracking_incomplete', []);
+
+            return;
+        }
+
+        $this->sendTemplate($shipment->store_id, $event, $phone, $rule['template'],
+            [$name, $shipment->tracking_code, $shipment->tracker_public_url], entityType: 'shipment', entityId: $shipment->id);
     }
 
     public function sendReceivablesReminder(Store $store, int $customerId, string $pendingTotal, string $reference): array

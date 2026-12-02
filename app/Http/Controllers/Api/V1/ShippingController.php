@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Domain\Business\AuditTrailService;
 use App\Domain\Business\StoreContext;
 use App\Domain\Sales\OrderSettlement;
+use App\Domain\Sales\WhatsAppTemplateDispatcher;
 use App\Domain\Shipping\EasyPostClient;
 use App\Domain\Shipping\EasyPostRejected;
 use App\Http\Controllers\Controller;
@@ -705,6 +706,15 @@ class ShippingController extends Controller
                 'rate_amount' => $shipment->rate_amount,
                 'tracking_code' => $shipment->tracking_code,
             ], actor: $request->user());
+            if ($shipment->mode === 'production') {
+                DB::afterCommit(function () use ($shipment) {
+                    try {
+                        app(WhatsAppTemplateDispatcher::class)->notifyShippingLabelReady($shipment);
+                    } catch (\Throwable $e) {
+                        report($e);
+                    }
+                });
+            }
         });
 
         return response()->json(['data' => $shipment->fresh(['customer:id,full_name,phone', 'order:id,basket_number,grand_total,currency'])]);

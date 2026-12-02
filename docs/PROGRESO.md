@@ -5,6 +5,19 @@ del propietario. Los registros anteriores al apartado de conversión conservan
 la evidencia histórica; sus pruebas multiempresa no describen la versión actual.
 Consultar `ARQUITECTURA_VIGENTE.md` y el último registro antes de continuar.
 
+### 2026-12-02 — Guía de envío automática por WhatsApp
+
+Una compra de etiqueta de producción confirmada puede enviar la guía por
+WhatsApp una vez. La regla «Guía de envío por WhatsApp» se activa o desactiva
+por sucursal y empieza desactivada. Requiere una plantilla de utilidad aprobada
+en Meta, `guia_envio_lista` por defecto, con tres parámetros de texto: nombre,
+código de rastreo y URL, en ese orden.
+
+Verificación: `npm run build`, 10 pruebas de PHPUnit en SQLite `:memory:`
+(`BasketBoard|BasketWhatsAppDispatch`) y 12 pruebas de navegador con
+`BSHOP_BROWSER_OFFLINE=1` (configuración y rastreo). Pendiente: confirmar la
+plantilla y su entrega en producción.
+
 ### 2026-12-02 — Colores de etiquetas en Envíos
 
 «Con etiqueta» usa texto rojo y «Sin etiqueta», verde oscuro, tanto en los
