@@ -5,6 +5,13 @@ del propietario. Los registros anteriores al apartado de conversión conservan
 la evidencia histórica; sus pruebas multiempresa no describen la versión actual.
 Consultar `ARQUITECTURA_VIGENTE.md` y el último registro antes de continuar.
 
+### 2026-12-02 — Desplazamiento independiente en WhatsApp
+
+La lista de contactos y los mensajes se desplazan por separado dentro de la
+ventana, con la respuesta visible al pie del chat. Verificación: `npm run build`
+y seis perfiles del caso de WhatsApp en `baskets.spec.ts` con
+`BSHOP_BROWSER_OFFLINE=1`, usando 45 contactos y 50 mensajes simulados.
+
 ### 2026-12-02 — Dirección de envío para un solo pedido
 
 En Envíos se puede cotizar un destino alternativo sin modificar la ficha del

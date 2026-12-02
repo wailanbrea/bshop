@@ -90,6 +90,36 @@ test('invoice visibility groups align their switches and update the preview', as
     await expect(sku).not.toBeChecked();
 });
 
+test('WhatsApp contacts and messages scroll without moving the composer', async ({page, board: _state}) => {
+    const contacts = Array.from({length: 45}, (_, i) => ({
+        id: i + 1, display_name: `Contacto QA ${i + 1}`, wa_phone: '+12025550123', unread_count: 0, window_open: true, tags: [], crm_stage: 'new',
+    }));
+    await page.route('**/whatsapp/inbox/conversations', route => route.fulfill({json: {data: {
+        whatsapp_ready: true, conversations: contacts,
+    }}}));
+    await page.route('**/whatsapp/inbox/conversations/1', route => route.fulfill({json: {data: {
+        conversation: contacts[0], messages: Array.from({length: 50}, (_, i) => ({
+            id: i + 1, direction: 'inbound', type: 'text', body: `Mensaje QA ${i + 1}`,
+        })),
+    }}}));
+    await page.route('**/whatsapp/inbox/reservation-requests**', route => route.fulfill({json: {data: []}}));
+    await page.goto('/app/mensajes');
+    const list = page.locator('.wa-conv-items');
+    await expect(list).toBeVisible();
+    expect(await list.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    await expect(page.locator('.main-content > .content-footer')).toHaveCount(0);
+    await list.getByRole('button', {name: /Contacto QA 1\b/}).click();
+    const composer = page.locator('.wa-composer textarea');
+    const thread = page.getByRole('region', {name: 'Mensajes de la conversación'});
+    await expect(composer).toBeInViewport({ratio: 1});
+    await expect.poll(() => thread.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(3);
+    await thread.evaluate(el => { el.scrollTop = 0; });
+    await expect(composer).toBeInViewport({ratio: 1});
+    await composer.fill('Respuesta sin enviar');
+    await expect(composer).toHaveValue('Respuesta sin enviar');
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
 test('shipping WhatsApp automation can be enabled and disabled', async ({page, board: _state}) => {
     const saved: boolean[] = [];
     await page.route('**/whatsapp/automations', route => {

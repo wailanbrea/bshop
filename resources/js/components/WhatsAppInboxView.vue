@@ -291,7 +291,10 @@ async function openConversation(id: number, silent = false) {
     if (!silent) loadingThread.value = true;
     try {
         const prevLastId = messages.value.at(-1)?.id || 0;
+        const thread = threadEl.value;
+        const wasNearBottom = !thread || thread.scrollHeight - thread.scrollTop - thread.clientHeight < 48;
         const res = (await api.get(`${root.value}/conversations/${id}`)).data.data;
+        if (selectedId.value !== id) return;
         activeConversation.value = res.conversation;
         customerContext.value = res.customer_context;
         messages.value = res.messages || [];
@@ -302,7 +305,7 @@ async function openConversation(id: number, silent = false) {
         emit('read-updated');
         await loadPendingRequests(id);
         const newLastId = messages.value.at(-1)?.id || 0;
-        if (!silent || newLastId !== prevLastId) {
+        if (selectedId.value === id && (!silent || (wasNearBottom && newLastId !== prevLastId))) {
             await scrollToBottom();
         }
     } catch (e) {
@@ -318,6 +321,7 @@ async function loadPendingRequests(conversationId: number) {
         const rows: PendingDepositRequest[] = (
             await api.get(`${root.value}/reservation-requests`, { params: { conversation_id: conversationId } })
         ).data.data || [];
+        if (selectedId.value !== conversationId) return;
         pendingRequests.value = rows;
         for (const r of rows) {
             if (reqDepositById.value[r.id] === undefined) {
@@ -649,7 +653,7 @@ defineExpose({ openConversation, reload: loadConversations });
 </script>
 
 <template>
-    <section class="wa-inbox-shell" :class="{ 'mobile-thread-open': !!selectedId && viewMode === 'inbox' }">
+    <section class="wa-inbox-shell" :class="{ 'wa-inbox-active': viewMode === 'inbox', 'mobile-thread-open': !!selectedId && viewMode === 'inbox' }" aria-label="Mensajes WhatsApp">
         <!-- Barra superior CRM: Bandeja / Kanban + Etiquetas + Respuestas rápidas -->
         <div class="wa-crm-topbar">
             <div class="wa-view-tabs" role="tablist" aria-label="Vista del CRM de WhatsApp">
@@ -996,6 +1000,7 @@ defineExpose({ openConversation, reload: loadConversations });
                         </div>
                     </header>
 
+                    <div class="wa-thread-context">
                     <!-- Barra CRM del chat: Etapa + Vendedor + Etiquetas -->
                     <div v-if="canSend" class="wa-thread-crm-bar">
                         <label class="wa-crm-inline-field">
@@ -1107,8 +1112,9 @@ defineExpose({ openConversation, reload: loadConversations });
                         </div>
                     </div>
 
+                    </div>
                     <!-- Mensajes -->
-                    <div ref="threadEl" class="wa-messages-scroll">
+                    <div ref="threadEl" class="wa-messages-scroll" role="region" aria-label="Mensajes de la conversación" tabindex="0">
                         <p v-if="loadingThread && !messages.length" class="muted wa-empty-state">Cargando mensajes…</p>
                         <div
                             v-for="m in messages"
@@ -1277,6 +1283,7 @@ defineExpose({ openConversation, reload: loadConversations });
     flex-direction: column;
     gap: 12px;
 }
+.wa-inbox-active { flex: 1; min-block-size: 0; }
 .wa-crm-topbar {
     display: flex;
     align-items: center;
@@ -1609,10 +1616,11 @@ defineExpose({ openConversation, reload: loadConversations });
 /* INBOX GRID */
 .wa-inbox-grid {
     display: grid;
-    grid-template-columns: 350px minmax(0, 1fr);
+    grid-template-columns: minmax(0, min(350px, 38%)) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    flex: 1;
     gap: 14px;
-    min-height: 70vh;
-    max-height: calc(100dvh - 205px);
+    min-block-size: 0;
 }
 .wa-conv-list-panel,
 .wa-thread-panel {
@@ -1620,8 +1628,14 @@ defineExpose({ openConversation, reload: loadConversations });
     flex-direction: column;
     padding: 0;
     overflow: hidden;
-    min-height: 520px;
+    min-block-size: 0;
+    min-inline-size: 0;
 }
+.wa-conv-list-panel > :not(.wa-conv-items),
+.wa-thread-header,
+.wa-composer { flex-shrink: 0; }
+.wa-thread-context { flex: 0 1 auto; min-block-size: 0; max-block-size: 32%; overflow-y: auto; overscroll-behavior-y: contain; }
+.wa-conv-items, .wa-messages-scroll { min-block-size: 0; overscroll-behavior-y: contain; }
 .wa-conv-header {
     display: flex;
     align-items: center;
@@ -2182,18 +2196,14 @@ defineExpose({ openConversation, reload: loadConversations });
 
 @media (max-width: 899px) {
     .wa-inbox-grid {
-        grid-template-columns: 1fr;
-        max-height: none;
+        grid-template-columns: minmax(0, 1fr);
     }
     .wa-inbox-shell.mobile-thread-open .wa-conv-list-panel {
         display: none;
     }
+    .wa-inbox-shell.mobile-thread-open .wa-crm-topbar { display: none; }
     .wa-inbox-shell:not(.mobile-thread-open) .wa-thread-panel {
         display: none;
-    }
-    .wa-thread-panel {
-        height: calc(100dvh - 165px);
-        min-height: 440px;
     }
     .wa-back-mobile {
         display: inline-flex;

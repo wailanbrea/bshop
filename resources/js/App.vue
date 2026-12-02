@@ -291,7 +291,7 @@ onUnmounted(() => { unlockMenu?.(); if (waPollInterval) clearInterval(waPollInte
             <span class="nav-caption">PRINCIPAL</span><nav aria-label="Navegación principal"><button v-for="item in nav" :key="item.id" class="nav-item" :class="{ active: page === item.id }" :aria-label="item.label" :aria-current="page === item.id ? 'page' : undefined" @click="navigate(item.id)"><span><AppIcon :name="item.icon" /></span><span class="nav-label">{{ item.label }}</span><span v-if="item.badge" class="wa-nav-badge">{{ item.badge > 99 ? '99+' : item.badge }}</span><span v-else-if="page === item.id" class="nav-active-dot"></span></button></nav>
             <div class="sidebar-bottom"><div class="support-card"><span><AppIcon name="store" /></span><strong>Mi tienda</strong><p>{{ activeBrandName }}</p></div><div class="user-block"><span class="avatar">{{ session.user.name.slice(0, 1) }}</span><div><strong>{{ session.user.name }}</strong><small>{{ roles }}</small></div><button class="icon-button" @click="logout" aria-label="Cerrar sesión" title="Cerrar sesión">↪</button></div></div>
         </aside>
-        <div class="main-shell" :inert="menuOpen ? true : undefined">
+        <div class="main-shell" :class="{ 'whatsapp-shell': page === 'whatsapp-inbox' }" :inert="menuOpen ? true : undefined">
             <header class="topbar">
                 <div class="breadcrumb"><button ref="menuButton" type="button" class="icon-button menu-toggle" @click="menuOpen = !menuOpen" aria-label="Abrir menú" aria-controls="main-navigation" :aria-expanded="menuOpen">☰</button><div v-if="page === 'sales'" class="sales-header-title"><h1>{{ salesTitle }}</h1><p>Ventas y apartados de tu negocio</p></div><template v-else><span class="breadcrumb-parent">Mi negocio</span><span class="breadcrumb-slash">/</span><strong>{{ title }}</strong></template></div>
                 <label v-if="workspace" class="branch-picker"><span>SUCURSAL ACTIVA</span><select v-model="storeId" :disabled="(page === 'sales' && salesContextLocked)||(page==='baskets'&&basketContextLocked)||(page==='weekly'&&weeklyContextLocked)||(page==='employees'&&employeeContextLocked)" @change="loadWarehouses"><option v-for="branch in workspace.stores" :key="branch.id" :value="branch.id">{{ branch.name }}{{ branch.is_active ? '' : ' · Inactiva' }}</option><option v-if="!workspace.stores.length" value="">Sin acceso a sucursales</option></select></label>
@@ -311,7 +311,7 @@ onUnmounted(() => { unlockMenu?.(); if (waPollInterval) clearInterval(waPollInte
                 <p v-if="error" class="notice error" role="alert">{{ error }} <button class="text-button" @click="loadWorkspace">Reintentar</button></p>
                 <div v-if="switching" class="skeleton-grid" aria-label="Cargando negocio" role="status"><div></div><div></div><div></div></div>
                 <template v-else-if="workspace">
-                    <div v-if="!['sales','baskets','history'].includes(page) && !(page==='overview'&&workspace.permissions.includes('sales.view'))" class="page-heading"><div><span class="eyebrow">{{ date }}</span><h1>{{ page === 'overview' ? `Vista general` : title }}</h1><p>{{ page === 'overview' ? `Consulta la operación de ${operationName}.` : `Administra la operación de ${operationName}.` }}</p></div></div>
+                    <div v-if="!['sales','baskets','history','whatsapp-inbox'].includes(page) && !(page==='overview'&&workspace.permissions.includes('sales.view'))" class="page-heading"><div><span class="eyebrow">{{ date }}</span><h1>{{ page === 'overview' ? `Vista general` : title }}</h1><p>{{ page === 'overview' ? `Consulta la operación de ${operationName}.` : `Administra la operación de ${operationName}.` }}</p></div></div>
                     <template v-if="page === 'overview'">
                         <SalesControlView v-if="workspace.permissions.includes('sales.view')" :key="store?.id||'none'" :store="store" :business="workspace.business" compact @history="navigate('history')" @open-order="openSavedOrder" />
                         <template v-else>
@@ -367,13 +367,24 @@ onUnmounted(() => { unlockMenu?.(); if (waPollInterval) clearInterval(waPollInte
                     <BusinessSettings v-else-if="page !== 'sales'" :key="page" :business="workspace.business" :stores="workspace.stores" :warehouses="warehouses" :store="store" :permissions="workspace.permissions" :page="page" @changed="reload" />
                     <KeepAlive :max="5"><SalesWorkspace v-if="salesVisited && workspace.permissions.includes('sales.view')" ref="salesWorkspace" v-show="page === 'sales'" :key="store?.id || 'none'" :actor-id="session.user.id" :active="page === 'sales'" :business="workspace.business" :store="store" :warehouses="warehouses" :permissions="workspace.permissions" @context-locked="salesContextLocked = $event" @title-change="salesTitle = $event" @open-apartados="openSavedOrder" /></KeepAlive>
                     <HelpCenterView v-if="page==='help'" :business="workspace.business" :store="store" />
-                    <footer class="content-footer"><span>BShop · {{ activeBrandName }}.</span></footer>
+                    <footer v-if="page !== 'whatsapp-inbox'" class="content-footer"><span>BShop · {{ activeBrandName }}.</span></footer>
                 </template>
             </main>
         </div>
     </div>
 </template>
 <style scoped>
+.whatsapp-shell { display: flex; flex-direction: column; block-size: 100vh; block-size: 100dvh; }
+.whatsapp-shell > .topbar { flex: none; }
+.whatsapp-shell > .main-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-block-size: 0;
+    inline-size: 100%;
+    padding-block: 12px;
+    overflow: auto;
+}
 .settings-sections { display: grid; gap: 10px; }
 .settings-sections > details > summary {
     min-block-size: 48px;
