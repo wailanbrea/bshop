@@ -33,12 +33,33 @@ final class BasketService
             $warehouse = Warehouse::where('store_id', $store->id)->lockForUpdate()->findOrFail($data['warehouse_id']);
             abort_unless($store->is_active && $warehouse->is_active, 409, 'Sucursal o almacén inactivos.');
             $customer = Customer::where('store_id', $store->id)->where('status', 'active')->sharedLock()->findOrFail($data['customer_id']);
+            $this->ensureNoUnpaidOpenBasket($customer);
             $order = SalesOrder::create(['store_id' => $store->id, 'warehouse_id' => $warehouse->id, 'customer_id' => $customer->id, 'customer_snapshot' => $customer->only(['full_name', 'phone', 'email', 'address']), 'status' => 'draft', 'order_kind' => 'reservation', 'channel' => 'manual', 'currency' => BusinessProfile::current()->default_currency, 'subtotal' => '0.0000', 'discount_total' => '0.0000', 'tax_total' => '0.0000', 'shipping_total' => '0.0000', 'grand_total' => '0.0000', 'tax_rate_snapshot' => DB::table('business_settings')->where('id', 1)->value('sales_tax_rate')]);
             $this->sales->assignNumber($order);
             $this->audit->record('basket.created', $order, actor: $actor);
 
             return ['order' => $this->sales->present($order)];
         });
+    }
+
+    private function ensureNoUnpaidOpenBasket(Customer $customer): void
+    {
+        $openBaskets = SalesOrder::where('store_id', $customer->store_id)->where('customer_id', $customer->id)
+            ->where('order_kind', 'reservation')->whereNull('closed_at')->where('status', '!=', 'cancelled')
+            ->orderByDesc('id')->lockForUpdate()->get();
+        foreach ($openBaskets as $existing) {
+            $invoiceId = OrderInvoice::query($existing->id)->lockForUpdate()->value('invoices.id');
+            $position = OrderSettlement::position($existing, $invoiceId === null ? null : (int) $invoiceId, true);
+            if ($position['pending_total'] === '0.0000' && ($invoiceId !== null || bccomp($position['net_total'], '0', 4) > 0)) {
+                continue;
+            }
+
+            $number = $existing->basket_number ?: (string) $existing->id;
+            abort(response()->json([
+                'message' => "El apartado #{$number} sigue abierto y no está pagado por completo. Revisa el apartado existente.",
+                'existing_basket' => ['id' => $existing->id, 'number' => $number],
+            ], 409));
+        }
     }
 
     private function data(array $input, bool $save): array

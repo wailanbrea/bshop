@@ -2,7 +2,7 @@
 import type { BasketCardData } from '../baskets';
 import { amount } from '../catalog';
 import { quantity } from '../inventory';
-defineProps<{ basket: BasketCardData; selected: boolean; disabled: boolean }>();
+withDefaults(defineProps<{ basket: BasketCardData; selected: boolean; disabled: boolean; showSelectionMark?: boolean }>(), { showSelectionMark: true });
 const emit = defineEmits<{ select: [number] }>();
 function shortOpenedAt(iso?: string | null): string {
     if (!iso) return '';
@@ -52,7 +52,7 @@ function shortOpenedAt(iso?: string | null): string {
                 ><span v-if="basket.paid">Pagado{{ shortOpenedAt(basket.paid_at) ? ` · ${shortOpenedAt(basket.paid_at)}` : '' }}</span><span v-if="basket.shipped">Enviado</span></template
             >
         </div>
-        <span v-if="selected" class="basket-selection" aria-hidden="true">✓</span>
+        <span v-if="selected && showSelectionMark" class="basket-selection" aria-hidden="true">✓</span>
     </button>
 </template>
 <style scoped>

@@ -52,9 +52,9 @@ class BasketBoardTest extends TestCase
         return '/api/v1/business/stores/'.$this->store;
     }
 
-    protected function basket(): int
+    protected function basket(?Customer $customer = null): int
     {
-        return $this->postJson($this->root().'/baskets', ['request_key' => (string) Str::uuid(), 'customer_id' => $this->customer->id, 'warehouse_id' => $this->warehouse])->assertCreated()->json('data.order.id');
+        return $this->postJson($this->root().'/baskets', ['request_key' => (string) Str::uuid(), 'customer_id' => ($customer ?? $this->customer)->id, 'warehouse_id' => $this->warehouse])->assertCreated()->json('data.order.id');
     }
 
     protected function edit(int $id, int $version, string $quantity, array $extra = [])
@@ -176,7 +176,7 @@ class BasketBoardTest extends TestCase
     public function test_grid_filters_numbers_and_close_are_independent_from_payment_dispatch(): void
     {
         $id = $this->basket();
-        $other = $this->basket();
+        $other = $this->basket(Customer::factory()->create(['store_id' => $this->store]));
         $this->postJson($this->root()."/baskets/$id/number", ['version' => 0, 'request_key' => (string) Str::uuid(), 'number' => '12'])->assertOk()->assertJsonPath('data.order.id', $id)->assertJsonPath('data.order.basket_number', '12');
         $this->postJson($this->root()."/baskets/$other/number", ['version' => 0, 'request_key' => (string) Str::uuid(), 'number' => '12'])->assertConflict();
         $this->edit($id, 1, '1')->assertOk();
@@ -189,5 +189,22 @@ class BasketBoardTest extends TestCase
         $this->getJson($this->root().'/baskets?filter=shipped')->assertOk()->assertJsonCount(1, 'data');
         $this->getJson($this->root().'/baskets?filter=paid')->assertOk()->assertJsonCount(0, 'data');
         $this->assertDatabaseCount('invoices', 1);
+    }
+
+    public function test_another_apartado_requires_the_open_one_to_be_fully_paid(): void
+    {
+        $id = $this->basket();
+        $url = $this->root().'/baskets';
+        $new = ['customer_id' => $this->customer->id, 'warehouse_id' => $this->warehouse];
+        $this->postJson($url, $new + ['request_key' => (string) Str::uuid()])->assertConflict()->assertJsonPath('existing_basket.id', $id);
+        $this->edit($id, 0, '1')->assertOk();
+        $payment = ['payment_method' => 'cash'];
+        $this->postJson($this->root()."/sales/orders/$id/payment", $payment + ['version' => 1, 'amount' => '10', 'request_key' => (string) Str::uuid()])->assertOk();
+        $this->postJson($url, $new + ['request_key' => (string) Str::uuid()])->assertConflict()->assertJsonPath('existing_basket.id', $id);
+        $this->assertDatabaseCount('orders', 1);
+        $this->postJson($this->root()."/sales/orders/$id/payment", $payment + ['version' => 2, 'amount' => '15', 'request_key' => (string) Str::uuid()])->assertOk();
+        $next = $this->postJson($url, $new + ['request_key' => (string) Str::uuid()])->assertCreated()->json('data.order.id');
+        $this->assertNotSame($id, $next);
+        $this->assertDatabaseCount('orders', 2);
     }
 }

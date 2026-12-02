@@ -5,6 +5,20 @@ del propietario. Los registros anteriores al apartado de conversión conservan
 la evidencia histórica; sus pruebas multiempresa no describen la versión actual.
 Consultar `ARQUITECTURA_VIGENTE.md` y el último registro antes de continuar.
 
+### 2026-12-01 — Casillas sobre tarjetas y control de apartados duplicados
+
+«Seleccionar varios» conserva la cuadrícula y el detalle del apartado activo.
+Desde el tablero, «+ Cliente» bloquea la apertura si ya hay un apartado abierto
+sin liquidar para ese cliente y ofrece un acceso al existente.
+
+Verificación local: `npm run build` correcto; `npm run test:tablet -- baskets.spec.ts
+--grep "bulk basket status|a blocked new basket|editing an abono"` en modo
+`BSHOP_BROWSER_OFFLINE=1`, 18 pruebas en seis perfiles. PHPUnit en SQLite
+`:memory:`: 333 pruebas correctas de 335; los dos fallos (crédito entre
+sucursales y nombre del negocio en un comprobante) se reprodujeron con el
+servicio de apartados de la versión anterior. Pendiente: aceptación en tablet
+física.
+
 ### 2026-12-01 — Selección de apartados y etiquetas de envío
 
 El tablero permite seleccionar apartados y ejecutar las transiciones existentes,

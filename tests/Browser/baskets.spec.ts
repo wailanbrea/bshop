@@ -70,7 +70,14 @@ test('bulk basket status reports rejected rows without applying successful rows 
     });
 
     await board(page);
+    const firstCard = page.locator('.basket-card').first();
+    await firstCard.click();
+    await expect(page.getByRole('region', {name: 'Resumen económico'})).toBeVisible();
     await page.getByRole('button', {name: 'Seleccionar varios'}).click();
+    await expect(page.locator('.basket-card')).toHaveCount(2);
+    await expect(page.getByRole('region', {name: 'Resumen económico'})).toBeVisible();
+    await page.getByRole('checkbox', {name: /Marcar apartado 1/}).check();
+    await expect(page.getByRole('button', {name: 'Cambiar estado (1)'})).toBeVisible();
     await page.getByRole('button', {name: 'Seleccionar esta página'}).click();
     await page.getByRole('button', {name: 'Cambiar estado (2)'}).click();
     const dialog = page.getByRole('dialog', {name: 'Cambiar estado de apartados'});
@@ -79,6 +86,25 @@ test('bulk basket status reports rejected rows without applying successful rows 
     await expect(dialog.getByRole('alert')).toContainText('#1: El apartado tiene depósitos registrados.');
     await expect(dialog).toContainText('1 apartados seleccionados');
     expect(attempts).toEqual([1, 2]);
+});
+
+test('a blocked new basket opens the existing unpaid basket', async ({page, board: _state}) => {
+    await page.route('**/baskets', async route => {
+        if (route.request().method() !== 'POST') return route.fallback();
+        return route.fulfill({status: 409, json: {
+            message: 'El apartado #1 sigue abierto y no está pagado por completo. Revisa el apartado existente.',
+            existing_basket: {id: 1, number: '1'},
+        }});
+    });
+    await board(page);
+    await page.getByRole('button', {name: '+ Cliente', exact: true}).click();
+    const dialog = page.getByRole('dialog', {name: 'Cliente del nuevo apartado'});
+    await dialog.getByRole('button', {name: /María Demo/}).click();
+    await dialog.getByRole('button', {name: 'Abrir apartado de este cliente'}).click();
+    await expect(dialog.getByRole('alert')).toContainText('no está pagado por completo');
+    await dialog.getByRole('button', {name: 'Ir al apartado #1'}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('region', {name: 'Detalle del apartado'})).toContainText('María Demo');
 });
 
 test('editing a saved basket selects clothing color before its available size',async({page,board:state})=>{

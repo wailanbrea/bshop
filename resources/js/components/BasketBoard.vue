@@ -57,6 +57,7 @@ const whatsapp = ref({ enabled: false, ready: false, reason: 'WhatsApp está des
 const pending = ref<Record<string, any> | null>(null);
 const journal = `bshop:pending-basket:${props.actorId}:${props.store?.id}`;
 const clientOpen = ref(false);
+const existingBasket = ref<{ id: number; number: string } | null>(null);
 const whatsappOpen = ref(false);
 const whatsappOpener = ref<HTMLElement | null>(null);
 const newCustomer = ref<SalesCustomer | null>(null);
@@ -413,6 +414,11 @@ async function commit(record: Record<string, any>) {
         if (axios.isAxiosError(e) && e.response && [409, 422].includes(e.response.status)) {
             pending.value = null;
             clearPending(journal);
+            const existing = e.response.data?.existing_basket;
+            if (record.namespace === 'baskets' && record.operation === 'create' && Number.isInteger(existing?.id) && typeof existing.number === 'string') {
+                existingBasket.value = existing;
+                error.value = e.response.data.message;
+            }
         }
         return false;
     } finally {
@@ -552,13 +558,23 @@ async function confirm() {
     }
 }
 async function create() {
-    if (!newCustomer.value || !warehouse.value) return;
+    if (!newCustomer.value || !warehouse.value || existingBasket.value) return;
     await commit({
         path: `${root.value}/baskets`,
         namespace: 'baskets',
         operation: 'create',
         payload: { request_key: crypto.randomUUID(), customer_id: newCustomer.value.id, warehouse_id: warehouse.value },
     });
+}
+async function openExistingBasket() {
+    if (!existingBasket.value || locked.value) return;
+    const id = existingBasket.value.id;
+    existingBasket.value = null;
+    newCustomer.value = null;
+    clientOpen.value = false;
+    bulkMode.value = false;
+    bulkItems.value = {};
+    await select(id);
 }
 onMounted(async () => {
     await Promise.all([load(), loadPendingDepositRequests()]);
@@ -634,6 +650,8 @@ onUnmounted(() => {
                     :disabled="locked || !warehouse || !permissions.includes('sales.create')"
                     @click="
                         opener = $event.currentTarget as HTMLElement;
+                        existingBasket = null;
+                        error = '';
                         clientOpen = true;
                     "
                 >
@@ -754,7 +772,7 @@ onUnmounted(() => {
         <p v-if="selecting" role="status">Cargando el apartado seleccionado…</p>
         <div ref="detail" class="basket-detail-anchor">
             <BasketDetailPanel
-                v-if="selected && draft && !bulkMode"
+                v-if="selected && draft"
                 :order="selected" :timezone="business.timezone"
                 :draft="draft"
                 :quote="quote"
@@ -797,7 +815,9 @@ onUnmounted(() => {
         :return-focus="opener"
         :busy="busy || !!pending"
         @close="clientOpen = false"
-        ><SalesCustomers
+    >
+        <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+        <SalesCustomers
             v-if="clientOpen && !newCustomer"
             :root="root"
             :actor-id="actorId"
@@ -826,8 +846,10 @@ onUnmounted(() => {
                 "
             >
                 Cancelar</button
-            ><button
-                v-if="newCustomer"
+             ><button v-if="existingBasket" type="button" class="button primary" :disabled="locked" @click="openExistingBasket">
+                 Ir al apartado #{{ existingBasket.number }}
+             </button><button
+                 v-else-if="newCustomer"
                 class="button primary"
                 :disabled="busy || !!pending || !warehouse"
                 @click="create"
