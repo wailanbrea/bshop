@@ -5,6 +5,12 @@ del propietario. Los registros anteriores al apartado de conversión conservan
 la evidencia histórica; sus pruebas multiempresa no describen la versión actual.
 Consultar `ARQUITECTURA_VIGENTE.md` y el último registro antes de continuar.
 
+### 2026-12-02 — Colores de etiquetas en Envíos
+
+«Con etiqueta» usa texto rojo y «Sin etiqueta», verde oscuro, tanto en los
+filtros como en las tarjetas. Verificación: `npm run build` y 12 pruebas de
+Envíos en seis perfiles con `BSHOP_BROWSER_OFFLINE=1`.
+
 ### 2026-12-02 — Apartados cancelados fuera de Envíos
 
 «Historial y rastreo» excluye los registros vinculados a pedidos cancelados.

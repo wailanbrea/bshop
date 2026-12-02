@@ -901,10 +901,10 @@ onMounted(async () => {
                     <button type="button" class="text-button" @click="startManualShipment">+ Envío manual</button>
                 </div>
                 <div class="ship-order-filters" role="group" aria-label="Filtrar pedidos por estado de envío">
-                    <button type="button" class="ship-filter-pill" :class="{ active: orderFilter === 'without_label' }" @click="orderFilter = 'without_label'">
+                    <button type="button" class="ship-filter-pill is-without-label" :class="{ active: orderFilter === 'without_label' }" @click="orderFilter = 'without_label'">
                         Sin etiqueta ({{ orderCounts.without_label }})
                     </button>
-                    <button type="button" class="ship-filter-pill" :class="{ active: orderFilter === 'with_label' }" @click="orderFilter = 'with_label'">
+                    <button type="button" class="ship-filter-pill is-with-label" :class="{ active: orderFilter === 'with_label' }" @click="orderFilter = 'with_label'">
                         Con etiqueta ({{ orderCounts.with_label }})
                     </button>
                     <button type="button" class="ship-filter-pill" :class="{ active: orderFilter === 'shipped' }" @click="orderFilter = 'shipped'">
@@ -953,7 +953,7 @@ onMounted(async () => {
                         <small v-if="!order.paid && order.pending_total != null" class="muted">Saldo pendiente: {{ amount(order.pending_total, order.currency) }}</small>
                         <small class="muted">{{ order.customer?.shipping_address?.street1 || 'Sin dirección guardada' }}</small>
                         <div class="ship-order-badges">
-                            <span class="ship-mini-pill" :class="order.shipping_stage === 'shipped' ? 'is-prod' : order.shipping_stage === 'with_label' ? 'is-test' : 'is-warn'">
+                            <span class="ship-mini-pill" :class="order.shipping_stage === 'shipped' ? 'is-prod' : order.shipping_stage === 'with_label' ? 'is-with-label' : 'is-without-label'">
                                 {{ order.shipping_stage === 'shipped' ? (trackingLabels[order.latest_shipment?.tracking_status || ''] || 'Enviado') : order.shipping_stage === 'with_label' ? 'Con etiqueta' : 'Sin etiqueta' }}
                             </span>
                             <small v-if="order.latest_shipment?.tracking_code" class="muted">{{ order.latest_shipment.carrier }} · {{ order.latest_shipment.tracking_code }}</small>
@@ -1329,6 +1329,9 @@ onMounted(async () => {
 .ship-order-filters { display: flex; flex-wrap: wrap; gap: 6px; }
 .ship-filter-pill { padding: 5px 10px; border-radius: 999px; border: 1px solid #dfd8f0; background: #faf8ff; color: #4d4264; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .ship-filter-pill.active { background: #6435ed; border-color: #6435ed; color: #fff; }
+.ship-filter-pill.is-with-label, .ship-mini-pill.is-with-label { background: #fff1f2; color: #991b1b; }
+.ship-filter-pill.is-without-label, .ship-mini-pill.is-without-label { background: #e8f8f0; color: #14532d; }
+.ship-filter-pill.is-with-label.active, .ship-filter-pill.is-without-label.active { border-color: currentColor; }
 .ship-order-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 3px; }
 .ship-payment-filter { min-height: 48px; font-size: 1rem; }
 .ship-mini-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
