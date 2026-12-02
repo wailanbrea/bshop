@@ -70,7 +70,7 @@ class BasketController extends Controller
         $cards = $page->getCollection()->map(function ($o) use ($sends, $paidAtByOrder, $paidAtByInvoice) {
             $position = OrderSettlement::position($o, $o->invoice_id);
             $paid = $position['paid_total'];
-            $isPaid = $o->status !== 'cancelled' && $position['pending_total'] === '0.0000' && ((bool) $o->invoice_id || bccomp($o->grand_total, '0', 4) > 0);
+            $isPaid = OrderSettlement::isPaid($o, $o->invoice_id, $position['pending_total']);
             $rawPaidAt = $paidAtByOrder->get($o->id) ?: ($o->invoice_id ? $paidAtByInvoice->get($o->invoice_id) : null);
             $paidAtIso = $rawPaidAt ? CarbonImmutable::parse((string) $rawPaidAt)->toIso8601String() : null;
 

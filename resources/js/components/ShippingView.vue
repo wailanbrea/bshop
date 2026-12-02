@@ -47,6 +47,12 @@ type PendingOrder = {
     number: string;
     order_kind: string;
     status: string;
+    closed: boolean;
+    invoice_generated: boolean;
+    invoice_sent: boolean;
+    paid: boolean;
+    paid_total: string;
+    pending_total: string;
     shipping_stage?: 'without_label' | 'with_label' | 'shipped';
     grand_total: string;
     shipping_total: string;
@@ -919,6 +925,18 @@ onMounted(async () => {
                             <span class="ship-price">{{ amount(order.grand_total, order.currency) }}</span>
                         </div>
                         <span class="ship-order-name">{{ order.customer?.full_name || 'Sin cliente' }}</span>
+                        <div class="ship-order-badges">
+                            <span class="ship-mini-pill" :class="order.paid ? 'is-prod' : 'is-warn'">
+                                {{ order.paid ? 'Pagado' : Number(order.paid_total) > 0 ? 'Abono parcial' : 'Pendiente de pago' }}
+                            </span>
+                            <span v-if="order.order_kind === 'reservation'" class="ship-mini-pill is-test">
+                                {{ order.closed ? 'Cerrado' : 'Abierto' }}
+                            </span>
+                            <span v-if="order.invoice_generated" class="ship-mini-pill is-test">
+                                {{ order.invoice_sent ? 'Factura enviada' : 'Factura generada' }}
+                            </span>
+                        </div>
+                        <small v-if="!order.paid && order.pending_total != null" class="muted">Saldo pendiente: {{ amount(order.pending_total, order.currency) }}</small>
                         <small class="muted">{{ order.customer?.shipping_address?.street1 || 'Sin dirección guardada' }}</small>
                         <div class="ship-order-badges">
                             <span class="ship-mini-pill" :class="order.shipping_stage === 'shipped' ? 'is-prod' : order.shipping_stage === 'with_label' ? 'is-test' : 'is-warn'">

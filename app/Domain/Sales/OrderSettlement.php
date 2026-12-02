@@ -6,6 +6,12 @@ use Illuminate\Support\Facades\DB;
 
 final class OrderSettlement
 {
+    public static function isPaid(object $order, ?int $invoiceId, string $pending): bool
+    {
+        return $order->status !== 'cancelled' && $pending === '0.0000'
+            && ($invoiceId !== null || bccomp((string) $order->grand_total, '0', 4) > 0);
+    }
+
     public static function sum($values): string
     {
         $sum = '0.0000';

@@ -207,4 +207,24 @@ class BasketBoardTest extends TestCase
         $this->assertNotSame($id, $next);
         $this->assertDatabaseCount('orders', 2);
     }
+
+    public function test_shipping_orders_report_payment_and_invoice_separately_from_the_label(): void
+    {
+        $id = $this->basket();
+        $this->edit($id, 0, '1')->assertOk();
+        $shipping = $this->root().'/shipping/pending-orders?filter=without_label';
+        $order = $this->root()."/sales/orders/$id";
+        $this->getJson($shipping)->assertOk()->assertJsonPath('data.0.paid', false)
+            ->assertJsonPath('data.0.paid_total', '0.0000')->assertJsonPath('data.0.pending_total', '25.0000');
+
+        $this->postJson("$order/payment", ['version' => 1, 'request_key' => (string) Str::uuid(), 'amount' => '10', 'payment_method' => 'cash'])->assertOk();
+        $this->postJson("$order/invoice", ['version' => 2, 'request_key' => (string) Str::uuid()])->assertOk();
+        $this->getJson($shipping)->assertOk()->assertJsonPath('data.0.paid', false)
+            ->assertJsonPath('data.0.closed', true)->assertJsonPath('data.0.invoice_generated', true)
+            ->assertJsonPath('data.0.paid_total', '10.0000')->assertJsonPath('data.0.pending_total', '15.0000');
+
+        $this->postJson("$order/payment", ['version' => 3, 'request_key' => (string) Str::uuid(), 'amount' => '15', 'payment_method' => 'cash'])->assertOk();
+        $this->getJson($shipping)->assertOk()->assertJsonPath('data.0.paid', true)
+            ->assertJsonPath('data.0.pending_total', '0.0000')->assertJsonPath('data.0.shipping_stage', 'without_label');
+    }
 }

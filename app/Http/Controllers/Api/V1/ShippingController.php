@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Business\AuditTrailService;
 use App\Domain\Business\StoreContext;
+use App\Domain\Sales\OrderSettlement;
 use App\Domain\Shipping\EasyPostClient;
 use App\Domain\Shipping\EasyPostRejected;
 use App\Http\Controllers\Controller;
@@ -231,8 +232,12 @@ class ShippingController extends Controller
 
         $orderRows = $query->select('orders.*')
             ->selectSub(DB::query()->selectRaw('1')->where($dispatched), 'is_dispatched')
+            ->selectSub(DB::table('invoice_orders')->select('invoice_id')->whereColumn('order_id', 'orders.id'), 'invoice_id')
             ->limit(60)->get();
         $orderIds = $orderRows->pluck('id')->all();
+        $invoiceDeliveries = DB::table('invoice_deliveries')
+            ->whereIn('invoice_id', $orderRows->pluck('invoice_id')->filter()->unique())
+            ->orderByDesc('created_at')->orderByDesc('id')->get()->unique('invoice_id')->keyBy('invoice_id');
         $latestShipments = empty($orderIds)
             ? collect()
             : Shipment::where('store_id', $storeId)
@@ -244,9 +249,10 @@ class ShippingController extends Controller
                 ->groupBy('order_id')
                 ->map(fn ($group) => $group->first(fn ($shipment) => in_array($shipment->tracking_status, Shipment::DISPATCHED_TRACKING_STATUSES, true)) ?? $group->first());
 
-        $orders = $orderRows->map(function (SalesOrder $order) use ($latestShipments) {
+        $orders = $orderRows->map(function (SalesOrder $order) use ($latestShipments, $invoiceDeliveries) {
             $customer = $order->customer;
             $shipping = is_array($customer?->shipping_address) ? $customer->shipping_address : [];
+            $position = OrderSettlement::position($order, $order->invoice_id);
             /** @var Shipment|null $latest */
             $latest = $latestShipments->get($order->id);
 
@@ -262,6 +268,12 @@ class ShippingController extends Controller
                 'number' => $order->basket_number ?: (string) $order->id,
                 'order_kind' => $order->order_kind,
                 'status' => $order->status,
+                'closed' => (bool) $order->closed_at,
+                'invoice_generated' => $order->invoice_id !== null,
+                'invoice_sent' => in_array($invoiceDeliveries->get($order->invoice_id)?->status, ['sent', 'delivered', 'read'], true),
+                'paid' => OrderSettlement::isPaid($order, $order->invoice_id, $position['pending_total']),
+                'paid_total' => $position['paid_total'],
+                'pending_total' => $position['pending_total'],
                 'shipping_stage' => $shippingStage,
                 'grand_total' => (string) $order->grand_total,
                 'shipping_total' => (string) $order->shipping_total,

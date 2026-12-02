@@ -35,6 +35,24 @@ const test=base.extend<{board:{orders:SavedOrder[];writes:any[];lost:boolean;con
 test.use({serviceWorkers: 'block'});
 async function board(page:import('@playwright/test').Page){await page.goto('/app/apartados');await expect(page.getByRole('heading',{name:'Tablero de Apartados',exact:true})).toBeVisible();await expect(page.locator('.basket-card')).toHaveCount(2);}
 
+test('shipping label candidates show payment separately from the label', async ({page, board: _state}) => {
+    await page.route('**/shipping/settings', route => route.fulfill({json: {data: {
+        mode: 'production', active_key_configured: true, label_format: 'PDF', label_size: '4x6', package_presets: [],
+    }}}));
+    await page.route('**/shipping/shipments**', route => route.fulfill({json: {data: []}}));
+    const base = {order_kind: 'reservation', shipping_stage: 'without_label', grand_total: '25.0000', currency: 'USD'};
+    await page.route('**/shipping/pending-orders**', route => route.fulfill({json: {data: [
+        {...base, id: 1, number: '85', paid: true, paid_total: '25.0000', pending_total: '0.0000'},
+        {...base, id: 2, number: '86', paid: false, paid_total: '10.0000', pending_total: '15.0000', closed: true, invoice_generated: true},
+    ]}}));
+
+    await page.goto('/app/envios');
+    const paid = page.getByRole('button', {name: /#85.*Pagado.*Sin etiqueta/});
+    const partial = page.getByRole('button', {name: /#86.*Abono parcial.*Factura generada.*Saldo pendiente.*Sin etiqueta/});
+    await expect(paid).toBeVisible();
+    await expect(partial).toBeVisible();
+});
+
 test('shipping history uses order cards to open one tracking timeline', async ({page, board: _state}) => {
     await page.route('**/shipping/settings', route => route.fulfill({json: {data: {
         mode: 'production', active_key_configured: true, label_format: 'PDF', label_size: '4x6', package_presets: [],

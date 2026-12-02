@@ -5,6 +5,18 @@ del propietario. Los registros anteriores al apartado de conversión conservan
 la evidencia histórica; sus pruebas multiempresa no describen la versión actual.
 Consultar `ARQUITECTURA_VIGENTE.md` y el último registro antes de continuar.
 
+### 2026-12-01 — Estado de pago en Envíos
+
+Las tarjetas de «Cotizar y comprar» muestran el pago y el saldo del pedido,
+además del cierre, la factura y el estado de la etiqueta. «Pagado» usa el
+mismo criterio que Apartados.
+
+Verificación local: `npm run build`; 20 pruebas de PHPUnit en SQLite
+`:memory:` (`BasketBoard|BasketGridPagination|PaymentReversals|OrderReopen`);
+12 pruebas de navegador en seis perfiles con `BSHOP_BROWSER_OFFLINE=1`
+(`baskets.spec.ts`, casos de candidatos e historial de Envíos). Pendiente:
+aceptación en tablet física.
+
 ### 2026-12-01 — Casillas sobre tarjetas y control de apartados duplicados
 
 «Seleccionar varios» conserva la cuadrícula y el detalle del apartado activo.
