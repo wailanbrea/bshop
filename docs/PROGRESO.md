@@ -5,6 +5,17 @@ del propietario. Los registros anteriores al apartado de conversión conservan
 la evidencia histórica; sus pruebas multiempresa no describen la versión actual.
 Consultar `ARQUITECTURA_VIGENTE.md` y el último registro antes de continuar.
 
+### 2026-12-02 — Bandeja y conversación compactas en celular
+
+La bandeja conserva la búsqueda y los filtros rápidos visibles. Las herramientas
+y los filtros avanzados se abren bajo demanda y se desplazan junto con la lista
+al recorrer los contactos. El embudo admite desplazamiento horizontal y botones
+de avance y retroceso cuando sus columnas no caben. El chat ocupa la pantalla con
+un encabezado compacto y mantiene a mano las opciones del pedido y del CRM en
+«Detalles». Verificación: `npm run build` y seis perfiles del caso de WhatsApp
+en `baskets.spec.ts` con `BSHOP_BROWSER_OFFLINE=1`, incluidos Android a 412 px
+e iPhone. Pendiente: aceptación en dispositivo físico.
+
 ### 2026-12-02 — Desplazamiento independiente en WhatsApp
 
 La lista de contactos y los mensajes se desplazan por separado dentro de la

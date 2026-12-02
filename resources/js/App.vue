@@ -385,6 +385,10 @@ onUnmounted(() => { unlockMenu?.(); if (waPollInterval) clearInterval(waPollInte
     padding-block: 12px;
     overflow: auto;
 }
+@media (max-width: 600px) {
+    .whatsapp-shell > .main-content { padding: 0; }
+    .whatsapp-shell:has(.mobile-thread-open) > .topbar { display: none; }
+}
 .settings-sections { display: grid; gap: 10px; }
 .settings-sections > details > summary {
     min-block-size: 48px;

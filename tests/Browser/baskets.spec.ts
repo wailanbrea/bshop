@@ -90,7 +90,8 @@ test('invoice visibility groups align their switches and update the preview', as
     await expect(sku).not.toBeChecked();
 });
 
-test('WhatsApp contacts and messages scroll without moving the composer', async ({page, board: _state}) => {
+test('WhatsApp contacts and messages scroll without moving the composer', async ({page, board: _state}, testInfo) => {
+    if (testInfo.project.name === 'android-portrait-chromium') await page.setViewportSize({width: 412, height: 820});
     const contacts = Array.from({length: 45}, (_, i) => ({
         id: i + 1, display_name: `Contacto QA ${i + 1}`, wa_phone: '+12025550123', unread_count: 0, window_open: true, tags: [], crm_stage: 'new',
     }));
@@ -106,8 +107,38 @@ test('WhatsApp contacts and messages scroll without moving the composer', async 
     await page.goto('/app/mensajes');
     const list = page.locator('.wa-conv-items');
     await expect(list).toBeVisible();
-    expect(await list.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
     await expect(page.locator('.main-content > .content-footer')).toHaveCount(0);
+    const phone = (page.viewportSize()?.width || 0) <= 600;
+    if (phone) {
+        const filters = page.getByRole('button', {name: 'Más filtros'});
+        const seller = page.getByLabel('Filtrar por vendedor');
+        await expect(seller).toBeHidden();
+        await filters.click();
+        await expect(seller).toBeVisible();
+        await filters.click();
+        const tools = page.getByRole('button', {name: 'Herramientas', exact: true});
+        await tools.click();
+        await expect(page.getByRole('button', {name: 'Actualizar chats'})).toBeVisible();
+        await tools.click();
+        const inboxScroll = page.locator('.whatsapp-shell > .main-content');
+        await inboxScroll.evaluate(el => { el.scrollTop = 450; });
+        await expect(tools).not.toBeInViewport();
+        await expect(page.getByLabel('Buscar conversación')).not.toBeInViewport();
+        await expect(filters).not.toBeInViewport();
+        await inboxScroll.evaluate(el => { el.scrollTop = 0; });
+        await expect(tools).toBeInViewport();
+    } else {
+        expect(await list.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    }
+    await page.getByRole('tab', {name: /Embudo Kanban/}).click();
+    const kanban = page.getByRole('region', {name: 'Columnas del embudo'});
+    if ((page.viewportSize()?.width || 0) <= 1280) {
+        const next = page.getByRole('button', {name: 'Siguiente →'});
+        await expect(next).toBeEnabled();
+        await next.click();
+        await expect.poll(() => kanban.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+    }
+    await page.getByRole('tab', {name: /Bandeja de chats/}).click();
     await list.getByRole('button', {name: /Contacto QA 1\b/}).click();
     const composer = page.locator('.wa-composer textarea');
     const thread = page.getByRole('region', {name: 'Mensajes de la conversación'});
@@ -118,6 +149,17 @@ test('WhatsApp contacts and messages scroll without moving the composer', async 
     await composer.fill('Respuesta sin enviar');
     await expect(composer).toHaveValue('Respuesta sin enviar');
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    if (phone) {
+        await expect(page.locator('.whatsapp-shell > .topbar')).toBeHidden();
+        const details = page.getByRole('button', {name: 'Detalles', exact: true});
+        const stage = page.getByLabel('Etapa:');
+        await expect(stage).toBeHidden();
+        await details.click();
+        await expect(stage).toBeVisible();
+        await expect(composer).toBeInViewport({ratio: 1});
+        await page.getByRole('button', {name: 'Volver a chats'}).click();
+        await expect(list).toBeVisible();
+    }
 });
 
 test('shipping WhatsApp automation can be enabled and disabled', async ({page, board: _state}) => {

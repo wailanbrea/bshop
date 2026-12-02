@@ -119,6 +119,9 @@ const search = ref('');
 const filterMode = ref<'all' | 'unread' | 'read' | 'window'>('all');
 const filterTagId = ref<number | ''>('');
 const filterAgentId = ref<number | '' | 'unassigned'>('');
+const showMobileFilters = ref(false);
+const showMobileChatDetails = ref(false);
+const showMobileTools = ref(false);
 
 const whatsappReady = ref(false);
 const needsAppSecret = ref(false);
@@ -160,6 +163,31 @@ const draftText = ref('');
 const attachment = ref<File | null>(null);
 const fileInput = ref<HTMLInputElement>();
 const threadEl = ref<HTMLElement>();
+const kanbanBoard = ref<HTMLElement>();
+const kanbanScroll = ref({ previous: false, next: false });
+
+function updateKanbanScroll() {
+    const board = kanbanBoard.value;
+    if (!board) return;
+    kanbanScroll.value = {
+        previous: board.scrollLeft > 1,
+        next: board.scrollLeft + board.clientWidth < board.scrollWidth - 1,
+    };
+}
+
+function scrollKanban(direction: number) {
+    const board = kanbanBoard.value;
+    if (!board) return;
+    const column = board.querySelector('.wa-kanban-col');
+    board.scrollBy({ left: direction * ((column?.getBoundingClientRect().width ?? 230) + 12) });
+}
+
+watch(kanbanBoard, (board, _, onCleanup) => {
+    if (!board) return;
+    const observer = new ResizeObserver(updateKanbanScroll);
+    observer.observe(board);
+    onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
 const draggingConvId = ref<number | null>(null);
 const dragOverStage = ref<string | null>(null);
 const notifPermission = ref<string>(typeof Notification !== 'undefined' ? Notification.permission : 'unsupported');
@@ -282,6 +310,7 @@ async function loadConversations(silent = false) {
 async function openConversation(id: number, silent = false) {
     if (!root.value) return;
     if (!silent) {
+        showMobileChatDetails.value = false;
         confirmDeleteChat.value = false;
         qrPopoverOpen.value = false;
         viewMode.value = 'inbox';
@@ -678,8 +707,11 @@ defineExpose({ openConversation, reload: loadConversations });
                     📊 Embudo Kanban
                 </button>
             </div>
-            <div v-if="canSend" class="wa-crm-tools">
+            <button type="button" class="button secondary wa-mobile-control" aria-controls="wa-crm-tools" :aria-expanded="showMobileTools" @click="showMobileTools = !showMobileTools">Herramientas</button>
+            <div id="wa-crm-tools" class="wa-crm-tools" :class="{ 'wa-mobile-hidden': !showMobileTools }">
+                <button type="button" class="button secondary wa-mobile-control" :disabled="loadingList" @click="loadConversations()">Actualizar chats</button>
                 <button
+                    v-if="canSend"
                     type="button"
                     class="button secondary wa-tool-btn"
                     :class="{ active: showTagManager }"
@@ -688,6 +720,7 @@ defineExpose({ openConversation, reload: loadConversations });
                     🏷️ Etiquetas ({{ storeTags.length }})
                 </button>
                 <button
+                    v-if="canSend"
                     type="button"
                     class="button secondary wa-tool-btn"
                     :class="{ active: showQuickReplyManager }"
@@ -790,7 +823,11 @@ defineExpose({ openConversation, reload: loadConversations });
                 <button type="button" class="button secondary wa-tool-btn" :disabled="loadingList" @click="loadConversations()">Actualizar</button>
             </div>
 
-            <div class="wa-kanban-board">
+            <div v-if="kanbanScroll.previous || kanbanScroll.next" class="wa-kanban-navigation" role="group" aria-label="Desplazar columnas">
+                <button type="button" class="button secondary" aria-controls="wa-kanban-board" :disabled="!kanbanScroll.previous" @click="scrollKanban(-1)">← Anterior</button>
+                <button type="button" class="button secondary" aria-controls="wa-kanban-board" :disabled="!kanbanScroll.next" @click="scrollKanban(1)">Siguiente →</button>
+            </div>
+            <div id="wa-kanban-board" ref="kanbanBoard" class="wa-kanban-board" role="region" aria-label="Columnas del embudo" tabindex="0" @scroll.passive="updateKanbanScroll">
                 <div
                     v-for="stage in crmStages"
                     :key="stage.key"
@@ -895,7 +932,10 @@ defineExpose({ openConversation, reload: loadConversations });
                             24h gratis <span class="wa-filter-count">{{ filterCounts.window }}</span>
                         </button>
                     </div>
-                    <div class="wa-crm-filter-row">
+                    <button type="button" class="button secondary wa-mobile-control" aria-controls="wa-extra-filters" :aria-expanded="showMobileFilters" @click="showMobileFilters = !showMobileFilters">
+                        {{ filterTagId !== '' || filterAgentId !== '' ? 'Filtros activos' : 'Más filtros' }}
+                    </button>
+                    <div id="wa-extra-filters" class="wa-crm-filter-row" :class="{ 'wa-mobile-hidden': !showMobileFilters }">
                         <select v-model="filterTagId" aria-label="Filtrar por etiqueta" class="wa-crm-select">
                             <option value="">🏷️ Todas las etiquetas</option>
                             <option v-for="t in storeTags" :key="t.id" :value="t.id">{{ t.name }}</option>
@@ -967,14 +1007,15 @@ defineExpose({ openConversation, reload: loadConversations });
             <section class="panel wa-thread-panel" aria-label="Chat activo">
                 <template v-if="activeConversation && selectedId">
                     <header class="wa-thread-header">
-                        <button type="button" class="button secondary wa-back-mobile" @click="selectedId = null">
-                            ← Chats
+                        <button type="button" class="button secondary wa-back-mobile" aria-label="Volver a chats" @click="selectedId = null">
+                            <span aria-hidden="true">←</span><span class="wa-back-label">Chats</span>
                         </button>
                         <div class="wa-thread-identity">
                             <strong>{{ activeConversation.display_name }}</strong>
                             <small class="muted">{{ activeConversation.wa_phone }}</small>
                         </div>
-                        <div class="wa-thread-badges">
+                        <button type="button" class="button secondary wa-mobile-control" aria-controls="wa-chat-details wa-chat-actions" :aria-expanded="showMobileChatDetails" @click="showMobileChatDetails = !showMobileChatDetails">Detalles</button>
+                        <div id="wa-chat-actions" class="wa-thread-badges" :class="{ 'wa-mobile-hidden': !showMobileChatDetails }">
                             <span class="badge" :class="activeConversation.window_open ? 'wa-window-open' : 'inactive'">
                                 {{ activeConversation.window_open ? '✓ Ventana 24h gratis' : 'Fuera de ventana 24h' }}
                             </span>
@@ -1000,7 +1041,7 @@ defineExpose({ openConversation, reload: loadConversations });
                         </div>
                     </header>
 
-                    <div class="wa-thread-context">
+                    <div id="wa-chat-details" class="wa-thread-context" :class="{ 'wa-mobile-hidden': !showMobileChatDetails }">
                     <!-- Barra CRM del chat: Etapa + Vendedor + Etiquetas -->
                     <div v-if="canSend" class="wa-thread-crm-bar">
                         <label class="wa-crm-inline-field">
@@ -1251,7 +1292,8 @@ defineExpose({ openConversation, reload: loadConversations });
                                     v-model="draftText"
                                     rows="1"
                                     maxlength="4096"
-                                    :placeholder="composerMode === 'note' ? 'Escribe una nota interna para el equipo…' : 'Escribe una respuesta gratis o /envio, /zelle…'"
+                                    :aria-label="composerMode === 'note' ? 'Nota interna' : 'Mensaje'"
+                                    :placeholder="composerMode === 'note' ? 'Nota interna…' : 'Mensaje…'"
                                     :disabled="sending"
                                     @keydown="onComposerKeydown"
                                 ></textarea>
@@ -1284,6 +1326,7 @@ defineExpose({ openConversation, reload: loadConversations });
     gap: 12px;
 }
 .wa-inbox-active { flex: 1; min-block-size: 0; }
+.wa-mobile-control { display: none; }
 .wa-crm-topbar {
     display: flex;
     align-items: center;
@@ -1469,8 +1512,12 @@ defineExpose({ openConversation, reload: loadConversations });
     grid-template-columns: repeat(5, minmax(230px, 1fr));
     gap: 12px;
     overflow-x: auto;
+    min-inline-size: 0;
+    overscroll-behavior-x: contain;
     padding-bottom: 8px;
 }
+.wa-kanban-navigation { display: flex; flex-wrap: wrap; gap: 8px; }
+.wa-kanban-navigation .button { min-block-size: 48px; }
 .wa-kanban-col {
     background: #f6f5fb;
     border: 1px solid #e6e3f5;
@@ -2211,6 +2258,36 @@ defineExpose({ openConversation, reload: loadConversations });
     .wa-bubble {
         max-width: 88%;
     }
+}
+@media (max-width: 600px) {
+    .wa-inbox-shell { gap: 0; }
+    .wa-inbox-active:not(.mobile-thread-open) { flex: none; }
+    .wa-inbox-active:not(.mobile-thread-open) .wa-inbox-grid { flex: none; grid-template-rows: auto; }
+    .wa-inbox-active:not(.mobile-thread-open) .wa-conv-list-panel,
+    .wa-inbox-active:not(.mobile-thread-open) .wa-conv-items { overflow: visible; }
+    .wa-mobile-hidden { display: none; }
+    .wa-mobile-control { display: inline-flex; min-block-size: 48px; padding-inline: 10px; }
+    .wa-crm-topbar { padding: 4px 8px; }
+    .wa-view-tabs { padding: 2px; }
+    .wa-view-tab { padding-inline: 8px; min-block-size: 44px; }
+    .wa-conv-list-panel, .wa-thread-panel { border: 0; border-radius: 0; }
+    .wa-conv-header { display: none; }
+    .wa-conv-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 8px 12px; }
+    .wa-conv-search input { border-radius: 24px; min-inline-size: 0; }
+    .wa-filter-pills { grid-column: 1 / -1; grid-row: 2; flex-wrap: nowrap; overflow-x: auto; }
+    .wa-filter-pill { flex: none; min-block-size: 44px; }
+    .wa-conv-search > .wa-mobile-control { grid-column: 2; grid-row: 1; }
+    .wa-crm-filter-row { grid-column: 1 / -1; }
+    .wa-thread-header { padding: 6px 8px; gap: 8px; }
+    .wa-thread-identity { flex: 1; min-inline-size: 0; }
+    .wa-thread-identity strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wa-thread-badges { inline-size: 100%; }
+    .wa-back-mobile { min-inline-size: 48px; min-block-size: 48px; padding-inline: 10px; font-size: 1.25rem; }
+    .wa-back-label, .wa-slash-hint { display: none; }
+    .wa-composer { padding-inline: 8px; }
+    .wa-composer-row { gap: 4px; }
+    .wa-composer-row textarea { min-inline-size: 0; font-size: 1rem; resize: none; }
+    .wa-composer-row .button { min-block-size: 48px; padding-inline: 8px; }
 }
 .wa-deposit-notice {
     margin: 6px 14px 0;
