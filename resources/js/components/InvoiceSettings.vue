@@ -60,15 +60,21 @@ const COLOR_PRESETS = [
     { name: 'Vino / Rosa', hex: '#be185d' },
 ];
 
-const TOGGLE_ITEMS: Array<{ key: keyof InvoiceSettingsData; label: string; hint: string }> = [
-    { key: 'show_product_images', label: 'Imágenes de productos', hint: 'Muestra la foto miniatura de cada producto en la tabla.' },
-    { key: 'show_logo', label: 'Logo de la tienda', hint: 'Muestra tu logo en el encabezado (o la inicial si no hay logo).' },
-    { key: 'show_sku', label: 'Código SKU', hint: 'Muestra el SKU debajo del nombre de cada producto.' },
-    { key: 'show_store_contact', label: 'Contacto de la tienda', hint: 'Incluye teléfono y dirección de la sucursal.' },
-    { key: 'show_customer_contact', label: 'Contacto del cliente', hint: 'Incluye teléfono, correo y dirección del cliente.' },
-    { key: 'show_payment_summary', label: 'Resumen de pago', hint: 'Muestra estado, monto abonado y saldo pendiente.' },
-    { key: 'show_payment_methods', label: 'Métodos de pago', hint: 'Muestra el método usado (Zelle, Efectivo, Tarjeta, etc.).' },
-    { key: 'show_notes', label: 'Notas de la factura', hint: 'Muestra las observaciones escritas en la venta o apartado.' },
+const TOGGLE_GROUPS: { title: string; items: { key: keyof InvoiceSettingsData; label: string; hint: string }[] }[] = [
+    { title: 'Tienda y cliente', items: [
+        { key: 'show_logo', label: 'Logo de la tienda', hint: 'Muestra el logo en el encabezado o la inicial si no hay logo.' },
+        { key: 'show_store_contact', label: 'Contacto de la tienda', hint: 'Teléfono y dirección de la sucursal.' },
+        { key: 'show_customer_contact', label: 'Contacto del cliente', hint: 'Teléfono, correo y dirección del cliente.' },
+    ] },
+    { title: 'Productos', items: [
+        { key: 'show_product_images', label: 'Imágenes de productos', hint: 'Muestra una miniatura por producto.' },
+        { key: 'show_sku', label: 'Código SKU', hint: 'Muestra el SKU debajo del nombre del producto.' },
+    ] },
+    { title: 'Pago y notas', items: [
+        { key: 'show_payment_summary', label: 'Resumen de pago', hint: 'Estado de pago, monto abonado y saldo pendiente.' },
+        { key: 'show_payment_methods', label: 'Métodos de pago', hint: 'Método usado: Zelle, efectivo, tarjeta, etc.' },
+        { key: 'show_notes', label: 'Notas de la factura', hint: 'Observaciones de la venta o apartado.' },
+    ] },
 ];
 
 function applyData(data: InvoiceSettingsData) {
@@ -327,16 +333,20 @@ function openPdfPreview() {
                 <div class="inv-box">
                     <h3>Elementos visibles en la factura</h3>
                     <div class="inv-toggles">
-                        <label v-for="item in TOGGLE_ITEMS" :key="item.key" class="inv-toggle-row">
-                            <div>
-                                <strong>{{ item.label }}</strong>
-                                <small>{{ item.hint }}</small>
-                            </div>
-                            <span class="inv-switch">
-                                <input v-model="form[item.key]" type="checkbox">
-                                <span class="inv-slider"></span>
-                            </span>
-                        </label>
+                        <fieldset v-for="group in TOGGLE_GROUPS" :key="group.title" class="inv-toggle-group">
+                            <legend>{{ group.title }}</legend>
+                            <label v-for="item in group.items" :key="item.key" class="inv-toggle-row">
+                                <span class="inv-switch">
+                                    <input v-model="form[item.key]" type="checkbox" role="switch"
+                                        :aria-labelledby="`invoice-${item.key}-label`" :aria-describedby="`invoice-${item.key}-hint`" />
+                                    <span class="inv-slider" aria-hidden="true"></span>
+                                </span>
+                                <span class="inv-toggle-copy">
+                                    <strong :id="`invoice-${item.key}-label`">{{ item.label }}</strong>
+                                    <small :id="`invoice-${item.key}-hint`">{{ item.hint }}</small>
+                                </span>
+                            </label>
+                        </fieldset>
                     </div>
                 </div>
             </div>
@@ -487,25 +497,28 @@ function openPdfPreview() {
 }
 .inv-color-dot.active { box-shadow: 0 0 0 2px #1f1b38; transform: scale(1.08); }
 
-.inv-toggles { display: grid; gap: 8px; }
+.inv-toggles { display: grid; gap: 12px; }
+.inv-toggle-group { min-inline-size: 0; margin: 0; padding: 0 12px; border: 1px solid #eeebf7; border-radius: 10px; background: #faf9fd; }
+.inv-toggle-group legend { padding-inline: 5px; color: #4b4668; font-size: 13px; font-weight: 700; }
 .inv-toggle-row {
-    display: flex;
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr);
     align-items: center;
-    justify-content: space-between;
     gap: 12px;
-    padding: 8px 10px;
-    border-radius: 10px;
-    background: #faf9fd;
-    border: 1px solid #eeebf7;
+    min-block-size: 48px;
+    padding-block: 6px;
+    text-align: start;
     cursor: pointer;
 }
-.inv-toggle-row div { display: grid; gap: 2px; min-width: 0; }
-.inv-toggle-row strong { font-size: 13px; color: #1f1b38; }
-.inv-toggle-row small { font-size: 11.5px; color: #6b648a; }
+.inv-toggle-row + .inv-toggle-row { border-block-start: 1px solid #eeebf7; }
+.inv-toggle-copy { display: grid; gap: 2px; min-inline-size: 0; }
+.inv-toggle-row strong { font-size: 14px; color: #1f1b38; }
+.inv-toggle-row small { font-size: 12px; font-weight: 500; color: #6b648a; }
 
-.inv-switch { position: relative; display: inline-block; width: 38px; height: 22px; flex-shrink: 0; }
-.inv-switch input { opacity: 0; width: 0; height: 0; }
-.inv-slider { position: absolute; inset: 0; border-radius: 999px; background: #d1d5db; transition: background .15s ease; }
+.inv-switch { position: relative; display: inline-grid; place-items: center; inline-size: 48px; block-size: 48px; }
+.inv-switch input { position: absolute; inset: 0; opacity: 0; inline-size: 100%; block-size: 100%; margin: 0; cursor: pointer; }
+.inv-slider { position: relative; inline-size: 38px; block-size: 22px; pointer-events: none; border-radius: 999px; background: #6b6480; transition: background .15s ease; }
+.inv-switch input:focus-visible + .inv-slider { outline: 2px solid #6435ed; outline-offset: 3px; }
 .inv-slider::before {
     content: '';
     position: absolute;

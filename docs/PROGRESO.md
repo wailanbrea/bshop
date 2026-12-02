@@ -5,6 +5,15 @@ del propietario. Los registros anteriores al apartado de conversión conservan
 la evidencia histórica; sus pruebas multiempresa no describen la versión actual.
 Consultar `ARQUITECTURA_VIGENTE.md` y el último registro antes de continuar.
 
+### 2026-12-02 — Elementos visibles en la factura
+
+Configuración arranca con siete secciones plegadas y muestra una a la vez,
+manteniendo los borradores al cambiar de sección. En «Diseño de factura»,
+los controles se agrupan en «Tienda y cliente», «Productos» y «Pago y notas»,
+con interruptor y texto en la misma fila y alineados a la izquierda.
+Verificación: `npm run build` y casos de Configuración en Playwright, con iPad
+vertical y horizontal, Android, iPhone y escritorio (`BSHOP_BROWSER_OFFLINE=1`).
+
 ### 2026-12-02 — Guía de envío automática por WhatsApp
 
 Una compra de etiqueta de producción confirmada puede enviar la guía por

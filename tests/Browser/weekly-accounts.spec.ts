@@ -31,6 +31,7 @@ const test=base.extend<{weekly:State}>({weekly:async({page,businessState},use)=>
     });
     await use(state);expect(businessState.writes).toBe(0);
 }});
+test.use({serviceWorkers: 'block'});
 async function open(page:import('@playwright/test').Page){await page.goto('/app/cuentas-semanales');await expect(page.getByRole('region',{name:'Cuentas semanales',exact:true})).toBeVisible();await page.locator('.weekly-card').first().click();await expect(page.getByRole('region',{name:'Detalle de cuenta semanal',exact:true})).toBeVisible();}
 
 test('weekly list explains an authentication failure and clears it after a successful retry',async({page,weekly})=>{
@@ -44,8 +45,8 @@ test('weekly list explains an authentication failure and clears it after a succe
 
 test('configured cutoff suggests the current business-local period and remains editable',async({page,weekly})=>{
     await page.clock.setFixedTime(new Date('2026-11-15T12:00:00Z'));
-    await page.goto('/');if((page.viewportSize()?.width||0)<768)await page.getByRole('button',{name:'Abrir menú',exact:true}).click();
-    await page.getByRole('button',{name:'Configuración',exact:true}).click();
+    await page.goto('/app/configuracion');
+    await page.locator('summary').getByText('Cuentas semanales',{exact:true}).click();
     const settings=page.getByRole('region',{name:'Corte semanal',exact:true});
     await settings.getByLabel('Día de corte').selectOption('6');await settings.getByRole('button',{name:'Guardar día de corte'}).click();
     await expect(settings.getByRole('status')).toContainText('Día de corte guardado.');expect(weekly.closeWeekday).toBe(6);

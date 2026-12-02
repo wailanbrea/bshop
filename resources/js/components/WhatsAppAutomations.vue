@@ -194,11 +194,11 @@ watch(() => props.store?.id, () => load(), { immediate: true });
             <div class="wa-auto-grid">
                 <article v-for="item in catalog" :key="item.key" class="wa-auto-card" :class="{ active: form.rules[item.key].enabled }">
                     <label class="wa-auto-switch">
+                        <input v-model="form.rules[item.key].enabled" type="checkbox" />
                         <div>
                             <strong>{{ item.title }}</strong>
                             <small class="muted">{{ item.desc }}</small>
                         </div>
-                        <input v-model="form.rules[item.key].enabled" type="checkbox" />
                     </label>
                     <div class="wa-auto-fields">
                         <span v-if="item.noTemplate" class="muted" style="font-size: 0.82rem;">
@@ -281,7 +281,7 @@ watch(() => props.store?.id, () => load(), { immediate: true });
 .wa-auto-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .wa-auto-card { border: 1px solid #e4e0f2; border-radius: 13px; padding: 12px; background: #fcfbfe; display: grid; gap: 10px; }
 .wa-auto-card.active { border-color: #6435ed; background: #faf8ff; }
-.wa-auto-switch { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; cursor: pointer; }
+.wa-auto-switch { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; min-block-size: 48px; gap: 10px; text-align: start; cursor: pointer; }
 .wa-auto-switch strong { display: block; font-size: 13.5px; }
 .wa-auto-switch small { display: block; font-size: 11.5px; margin-top: 2px; }
 .wa-auto-switch input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6435ed; flex-shrink: 0; margin-top: 2px; }

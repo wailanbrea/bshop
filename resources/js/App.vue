@@ -92,7 +92,7 @@ function trapNavigation(event: KeyboardEvent) {
     if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1)?.focus(); }
     else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0]?.focus(); }
 }
-const page = ref(location.pathname.includes('/ayuda') ? 'help' : location.pathname.includes('/envios') ? 'shipping' : location.pathname.includes('/mensajes') ? 'whatsapp-inbox' : location.pathname.includes('/vista-cliente') ? 'customer-links' : location.pathname.includes('/historial-ventas') ? 'history' : location.pathname.includes('/cuentas-semanales') ? 'weekly' : location.pathname.includes('/vendedores') ? 'employees' : location.pathname.includes('/cxc') ? 'receivables' : location.pathname.includes('/apartados') ? 'baskets' : /\/ventas(\/|$)/.test(location.pathname) ? 'sales' : 'overview');
+const page = ref(location.pathname === '/app/configuracion' ? 'settings' : location.pathname.includes('/ayuda') ? 'help' : location.pathname.includes('/envios') ? 'shipping' : location.pathname.includes('/mensajes') ? 'whatsapp-inbox' : location.pathname.includes('/vista-cliente') ? 'customer-links' : location.pathname.includes('/historial-ventas') ? 'history' : location.pathname.includes('/cuentas-semanales') ? 'weekly' : location.pathname.includes('/vendedores') ? 'employees' : location.pathname.includes('/cxc') ? 'receivables' : location.pathname.includes('/apartados') ? 'baskets' : /\/ventas(\/|$)/.test(location.pathname) ? 'sales' : 'overview');
 const weeklyContextLocked = ref(false);
 const employeeContextLocked = ref(false);
 const basketBoard = ref<InstanceType<typeof BasketBoard>>(); const basketContextLocked=ref(false);
@@ -187,22 +187,21 @@ function openWhatsAppConversation(conversationId?: number) {
 }
 async function openWhatsAppSettings() {
     navigate('settings');
-    const scrollTarget = () => {
-        const el = document.getElementById('whatsapp-app-secret-input') || document.getElementById('whatsapp-settings');
-        if (!el) return false;
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        if (el instanceof HTMLInputElement) el.focus({ preventScroll: true });
-        return true;
-    };
-    for (let i = 0; i < 20; i++) {
-        await nextTick();
-        if (scrollTarget()) {
-            // Re-center after async panels above (PaymentMethodSettings / InvoiceSettings) finish loading & expanding
-            setTimeout(scrollTarget, 450);
-            setTimeout(scrollTarget, 1000);
-            return;
-        }
-        await new Promise((r) => setTimeout(r, 120));
+    await nextTick();
+    const section = document.querySelector<HTMLDetailsElement>('#settings-whatsapp');
+    if (!section) return;
+    section.open = true;
+    section.querySelector('summary')?.focus();
+}
+
+function keepSettingsExclusive(event: Event) {
+    const section = event.target;
+    const group = event.currentTarget;
+    if (section instanceof HTMLDetailsElement && section.open && !('name' in HTMLDetailsElement.prototype)
+        && group instanceof HTMLElement && section.parentElement === group) {
+        group.querySelectorAll<HTMLDetailsElement>(':scope > details[open]').forEach(sibling => {
+            if (sibling !== section) sibling.open = false;
+        });
     }
 }
 const activeBrandName = computed(() => workspace.value?.business.name || session.value?.business.name || 'BShop');
@@ -269,7 +268,7 @@ async function logout() {
     try { await api.post('/logout'); session.value = null; workspace.value = null; warehouses.value = []; if (!invitationToken.value) history.replaceState({}, '', '/login'); }
     catch (e) { error.value = errorMessage(e); }
 }
-function navigate(id: string) { page.value = id; if (id === 'sales') { salesVisited.value = true; history.replaceState({}, '', '/app/ventas'); } else if(id==='shipping')history.replaceState({},'', '/app/envios'); else if(id==='whatsapp-inbox')history.replaceState({},'', '/app/mensajes'); else if(id==='customer-links')history.replaceState({},'', '/app/vista-cliente');else if(id==='history')history.replaceState({},'', '/app/historial-ventas');else if(id==='weekly')history.replaceState({},'', '/app/cuentas-semanales');else if(id==='employees')history.replaceState({},'', '/app/vendedores');else if(id==='receivables')history.replaceState({},'', '/app/cxc');else if(id==='baskets')history.replaceState({},'', '/app/apartados');else if (!invitationToken.value) history.replaceState({}, '', '/'); menuOpen.value = false; window.scrollTo({ top: 0, behavior: 'auto' }); }
+function navigate(id: string) { page.value = id; if (id === 'sales') { salesVisited.value = true; history.replaceState({}, '', '/app/ventas'); } else if(id==='shipping')history.replaceState({},'', '/app/envios'); else if(id==='whatsapp-inbox')history.replaceState({},'', '/app/mensajes'); else if(id==='customer-links')history.replaceState({},'', '/app/vista-cliente');else if(id==='history')history.replaceState({},'', '/app/historial-ventas');else if(id==='weekly')history.replaceState({},'', '/app/cuentas-semanales');else if(id==='employees')history.replaceState({},'', '/app/vendedores');else if(id==='receivables')history.replaceState({},'', '/app/cxc');else if(id==='baskets')history.replaceState({},'', '/app/apartados');else if(id==='settings')history.replaceState({},'', '/app/configuracion');else if (!invitationToken.value) history.replaceState({}, '', '/'); menuOpen.value = false; window.scrollTo({ top: 0, behavior: 'auto' }); }
 async function openSavedOrder(id?: number) { navigate('baskets'); await nextTick(); if(id)await basketBoard.value?.select(id); }
 async function invitationAccepted() { invitationToken.value = ''; history.replaceState({}, '', '/'); await loadSession(); }
 function onVisibilityChange() { if (!document.hidden) checkWhatsAppUnread(false); }
@@ -333,14 +332,40 @@ onUnmounted(() => { unlockMenu?.(); if (waPollInterval) clearInterval(waPollInte
                     <ShippingView v-else-if="page==='shipping'&&workspace.permissions.includes('sales.view')" :key="store?.id||'none'" :business="workspace.business" :store="store" :permissions="workspace.permissions" />
                     <WhatsAppInboxView v-else-if="page==='whatsapp-inbox'&&workspace.permissions.includes('sales.view')" :key="store?.id||'none'" :store="store" :permissions="workspace.permissions" :initial-conversation-id="waTargetConversationId" @open-order="openSavedOrder" @open-settings="openWhatsAppSettings" @read-updated="checkWhatsAppUnread(true)" />
                     <TeamView v-else-if="page === 'team'" :business="workspace.business" @access-changed="refreshAccess" />
+                    <div v-else-if="page === 'settings'" class="settings-sections" @toggle.capture="keepSettingsExclusive">
+                        <details name="business-settings">
+                            <summary>Datos del negocio</summary>
+                            <BusinessSettings :business="workspace.business" :stores="workspace.stores" :warehouses="warehouses" :store="store" :permissions="workspace.permissions" :page="page" @changed="reload" />
+                        </details>
+                        <template v-if="workspace.permissions.includes('business.manage')">
+                            <details v-if="store" name="business-settings">
+                                <summary>Métodos de pago</summary>
+                                <PaymentMethodSettings :store="store" />
+                            </details>
+                            <details v-if="store" name="business-settings">
+                                <summary>Diseño de factura</summary>
+                                <InvoiceSettings :store="store" />
+                            </details>
+                            <details name="business-settings">
+                                <summary>Vencimiento de apartados</summary>
+                                <ReservationSettings />
+                            </details>
+                            <details name="business-settings">
+                                <summary>Cuentas semanales</summary>
+                                <WeeklySettings />
+                            </details>
+                            <details v-if="store" id="settings-whatsapp" name="business-settings">
+                                <summary>Conexión de WhatsApp</summary>
+                                <WhatsAppSettings :store="store" />
+                            </details>
+                            <details v-if="store" name="business-settings">
+                                <summary>Automatizaciones de WhatsApp</summary>
+                                <WhatsAppAutomations :store="store" />
+                            </details>
+                        </template>
+                    </div>
                     <BusinessSettings v-else-if="page !== 'sales'" :key="page" :business="workspace.business" :stores="workspace.stores" :warehouses="warehouses" :store="store" :permissions="workspace.permissions" :page="page" @changed="reload" />
                     <KeepAlive :max="5"><SalesWorkspace v-if="salesVisited && workspace.permissions.includes('sales.view')" ref="salesWorkspace" v-show="page === 'sales'" :key="store?.id || 'none'" :actor-id="session.user.id" :active="page === 'sales'" :business="workspace.business" :store="store" :warehouses="warehouses" :permissions="workspace.permissions" @context-locked="salesContextLocked = $event" @title-change="salesTitle = $event" @open-apartados="openSavedOrder" /></KeepAlive>
-                    <PaymentMethodSettings v-if="page==='settings'&&workspace.permissions.includes('business.manage')" :store="store || null" />
-                    <InvoiceSettings v-if="page==='settings'&&workspace.permissions.includes('business.manage')" :store="store || null" />
-                    <ReservationSettings v-if="page==='settings'&&workspace.permissions.includes('business.manage')" />
-                    <WeeklySettings v-if="page==='settings'&&workspace.permissions.includes('business.manage')" />
-                    <WhatsAppSettings v-if="page==='settings'&&workspace.permissions.includes('business.manage')" :store="store" />
-                    <WhatsAppAutomations v-if="page==='settings'&&workspace.permissions.includes('business.manage')" :store="store" />
                     <HelpCenterView v-if="page==='help'" :business="workspace.business" :store="store" />
                     <footer class="content-footer"><span>BShop · {{ activeBrandName }}.</span></footer>
                 </template>
@@ -349,6 +374,21 @@ onUnmounted(() => { unlockMenu?.(); if (waPollInterval) clearInterval(waPollInte
     </div>
 </template>
 <style scoped>
+.settings-sections { display: grid; gap: 10px; }
+.settings-sections > details > summary {
+    min-block-size: 48px;
+    padding: 12px 16px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: #fff;
+    color: var(--ink);
+    font-weight: 700;
+    text-align: start;
+    cursor: pointer;
+}
+.settings-sections > details[open] > summary { margin-block-end: 8px; background: #f4efff; }
+.settings-sections > details > summary:focus-visible { outline: 2px solid #6435ed; outline-offset: 2px; }
+
 .wa-nav-badge {
     margin-left: auto;
     background: #dc2626;

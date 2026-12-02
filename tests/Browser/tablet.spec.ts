@@ -66,6 +66,7 @@ test('drawer traps focus, isolates the page and closes after touch navigation', 
     await expect(drawer.getByRole('button', { name: 'Cerrar sesión', exact: true })).toBeFocused();
     await drawer.getByRole('button', { name: 'Configuración', exact: true }).tap();
     await expect(drawer).not.toBeVisible();
+    await page.locator('summary').getByText('Datos del negocio', {exact: true}).click();
     await expect(page.getByRole('heading', { name: 'Información del negocio', exact: true })).toBeVisible();
     await expect(page.locator('.main-shell')).not.toHaveAttribute('inert', '');
     await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('');

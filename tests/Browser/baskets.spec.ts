@@ -35,6 +35,61 @@ const test=base.extend<{board:{orders:SavedOrder[];writes:any[];lost:boolean;con
 test.use({serviceWorkers: 'block'});
 async function board(page:import('@playwright/test').Page){await page.goto('/app/apartados');await expect(page.getByRole('heading',{name:'Tablero de Apartados',exact:true})).toBeVisible();await expect(page.locator('.basket-card')).toHaveCount(2);}
 
+test('all settings sections open independently within the viewport', async ({page, board: _state, hasTouch}) => {
+    await page.goto('/app/configuracion');
+    const accordion = page.locator('.settings-sections');
+    await expect(accordion.locator('summary')).toHaveCount(7);
+    await expect(accordion.locator('details[open]')).toHaveCount(0);
+    for (const name of ['Datos del negocio', 'Métodos de pago', 'Diseño de factura', 'Vencimiento de apartados', 'Cuentas semanales', 'Conexión de WhatsApp', 'Automatizaciones de WhatsApp']) {
+        const trigger = accordion.locator('summary').getByText(name, {exact: true});
+        if (hasTouch) await trigger.tap();
+        else await trigger.click();
+        const open = accordion.locator('details[open]');
+        await expect(open).toHaveCount(1);
+        await expect(open.locator('summary')).toHaveText(name);
+        expect(await open.evaluate(element =>
+            element.getBoundingClientRect().right <= document.documentElement.clientWidth
+            && element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    }
+    await accordion.locator('summary').getByText('Automatizaciones de WhatsApp', {exact: true}).click();
+    await expect(accordion.locator('details[open]')).toHaveCount(0);
+});
+
+test('invoice visibility groups align their switches and update the preview', async ({page, board: _state}) => {
+    await page.route('**/invoice-settings', route => route.fulfill({json: {data: {
+        accent_color: '#4f46e5', document_title: 'FACTURA', brand_subtitle: '',
+        show_logo: true, show_store_contact: true, show_customer_contact: true, show_product_images: true,
+        show_sku: true, show_payment_summary: true, show_payment_methods: true, show_notes: true,
+    }}}));
+    await board(page);
+    if ((page.viewportSize()?.width || 0) < 768) await page.getByRole('button', {name: 'Abrir menú', exact: true}).click();
+    await page.getByRole('button', {name: 'Configuración', exact: true}).click();
+    const sections = page.locator('.settings-sections');
+    await expect(sections.locator('details[open]')).toHaveCount(0);
+    await sections.locator('summary').getByText('Diseño de factura', {exact: true}).click();
+    const products = page.getByRole('group', {name: 'Productos', exact: true});
+    const sku = products.getByRole('switch', {name: 'Código SKU'});
+    await expect(sku).toBeChecked();
+    const row = sku.locator('..').locator('..');
+    expect(await row.evaluate(el => {
+        const text = el.querySelector('.inv-toggle-copy')!.getBoundingClientRect();
+        const control = el.querySelector('.inv-switch')!.getBoundingClientRect();
+        return control.right <= text.left && text.top < control.bottom && control.top < text.bottom
+            && getComputedStyle(el.querySelector('.inv-toggle-copy')!).textAlign === 'start';
+    })).toBe(true);
+    const previewSku = page.getByText('SKU: PROD-001', {exact: true});
+    await expect(previewSku).toBeVisible();
+    await sku.focus();
+    await page.keyboard.press('Space');
+    await expect(sku).not.toBeChecked();
+    await expect(previewSku).toHaveCount(0);
+    await sections.locator('summary').getByText('Datos del negocio', {exact: true}).click();
+    await expect(sections.locator('details[open]')).toHaveCount(1);
+    await expect(products).toBeHidden();
+    await sections.locator('summary').getByText('Diseño de factura', {exact: true}).click();
+    await expect(sku).not.toBeChecked();
+});
+
 test('shipping WhatsApp automation can be enabled and disabled', async ({page, board: _state}) => {
     const saved: boolean[] = [];
     await page.route('**/whatsapp/automations', route => {
@@ -46,6 +101,7 @@ test('shipping WhatsApp automation can be enabled and disabled', async ({page, b
     await board(page);
     if ((page.viewportSize()?.width || 0) < 768) await page.getByRole('button', {name: 'Abrir menú', exact: true}).click();
     await page.getByRole('button', {name: 'Configuración', exact: true}).click();
+    await page.locator('summary').getByText('Automatizaciones de WhatsApp', {exact: true}).click();
     const panel = page.getByRole('region', {name: 'Automatizaciones de WhatsApp por tienda'});
     const toggle = panel.getByRole('checkbox', {name: /Guía de envío por WhatsApp/});
     await expect(toggle).not.toBeChecked();
@@ -663,7 +719,17 @@ test('renumber updates card and detail and filters remain in same view',async({p
 test('search adds real variant in lower detail then saves its reservation',async({page,board:state})=>{await board(page);await page.getByRole('button',{name:'Seleccionar apartado 1 de María Demo',exact:true}).click();await page.getByRole('searchbox',{name:'Buscar artículo para agregar',exact:true}).fill('aretes');await page.locator('.basket-product-result').first().click();await expect(page.locator('.basket-item')).toHaveCount(2);await expect(page.getByRole('button',{name:'Guardar cambios',exact:true})).toBeEnabled();await page.getByRole('button',{name:'Guardar cambios',exact:true}).click();await expect(page.locator('.basket-card.selected')).toContainText('US$ 65.00');expect(state.orders[0].items).toHaveLength(2);});
 test('optional WhatsApp sends inside app only when configured and never fakes sent status',async({page,board:state})=>{state.whatsapp=true;await board(page);await page.getByRole('button',{name:'Seleccionar apartado 1 de María Demo',exact:true}).click();await page.getByRole('button',{name:'Cerrar pedido y enviar factura',exact:true}).click();const d=page.getByRole('dialog',{name:'Cerrar pedido y generar factura',exact:true});await d.getByRole('button',{name:'Confirmar operación',exact:true}).click();await expect(page.locator('.basket-detail')).toContainText('Aceptada por WhatsApp');expect(state.sends).toBe(1);expect(state.orders[0].invoice?.id).toBe(101);expect(page.url()).toContain('/app/apartados');await page.getByRole('button',{name:'Factura enviada',exact:true}).click();await expect(page.locator('.basket-card')).toHaveCount(0);});
 test('reload after lost save restores server result without another write',async({page,board:state})=>{await board(page);await page.getByRole('button',{name:'Seleccionar apartado 1 de María Demo',exact:true}).click();await page.getByRole('textbox',{name:'Cantidad de BOL-QA',exact:true}).fill('3');await expect(page.getByRole('button',{name:'Guardar cambios',exact:true})).toBeEnabled();state.lost=true;await page.getByRole('button',{name:'Guardar cambios',exact:true}).click();await expect(page.getByRole('button',{name:'Reintentar operación',exact:true})).toBeVisible();await page.reload();await expect(page.getByRole('status').filter({hasText:'Operación recuperada sin duplicados.'})).toBeVisible();expect(state.writes).toHaveLength(1);await expect(page.locator('.basket-pending')).toContainText('US$ 55.00');});
-test('WhatsApp settings are optional and saving configuration sends no messages',async({page,board:state})=>{await board(page);if((page.viewportSize()?.width||0)<768)await page.getByRole('button',{name:'Abrir menú',exact:true}).click();await page.getByRole('button',{name:'Configuración',exact:true}).click();const panel=page.getByRole('region',{name:'Configuración opcional de WhatsApp',exact:true});await expect(panel.getByRole('checkbox',{name:'Habilitar WhatsApp automático',exact:true})).not.toBeChecked();await panel.getByRole('button',{name:'Guardar configuración de WhatsApp',exact:true}).click();await expect(panel.getByRole('status')).toContainText('No se enviaron mensajes');expect(state.sends).toBe(0);});
+test('WhatsApp settings are optional and saving configuration sends no messages', async ({page, board: state}) => {
+    await board(page);
+    if ((page.viewportSize()?.width || 0) < 768) await page.getByRole('button', {name: 'Abrir menú', exact: true}).click();
+    await page.getByRole('button', {name: 'Configuración', exact: true}).click();
+    await page.locator('summary').getByText('Conexión de WhatsApp', {exact: true}).click();
+    const panel = page.getByRole('region', {name: 'Configuración opcional de WhatsApp', exact: true});
+    await expect(panel.getByRole('checkbox', {name: 'Habilitar WhatsApp automático', exact: true})).not.toBeChecked();
+    await panel.getByRole('button', {name: 'Guardar configuración de WhatsApp', exact: true}).click();
+    await expect(panel.getByRole('status')).toContainText('Configuración de WhatsApp guardada');
+    expect(state.sends).toBe(0);
+});
 test('grid layouts request square page sizes and preserve the selected unsaved draft',async({page,board:state})=>{
     await board(page);
     await page.getByRole('button',{name:'Seleccionar apartado 1 de María Demo',exact:true}).click();
