@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Domain\Business\AuditTrailService;
 use App\Domain\Business\StoreContext;
 use App\Domain\Shipping\EasyPostClient;
+use App\Domain\Shipping\EasyPostRejected;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\SalesOrder;
@@ -193,37 +194,27 @@ class ShippingController extends Controller
         $baseQuery = fn () => SalesOrder::where('store_id', $storeId)
             ->whereIn('status', ['confirmed', 'fulfilled', 'reserved']);
 
-        $applyFilter = function ($query, string $mode) {
+        $hasLabel = fn ($sub) => $sub->selectRaw('1')->from('shipments')
+            ->whereColumn('shipments.order_id', 'orders.id')
+            ->where('shipments.mode', 'production')->where('shipments.status', 'purchased');
+        $hasCarrierScan = fn ($sub) => $hasLabel($sub)->whereIn('shipments.tracking_status', Shipment::DISPATCHED_TRACKING_STATUSES);
+        $manualDispatch = fn ($sub) => $sub->selectRaw('1')->from('audit_logs')
+            ->where('entity_type', 'orders')->where('event', 'basket.dispatched')
+            ->whereRaw('audit_logs.entity_id = CAST(orders.id AS CHAR)');
+        $labelHistory = fn ($sub) => $sub->selectRaw('1')->from('shipments')->whereColumn('shipments.order_id', 'orders.id')
+            ->where('shipments.mode', 'production')->whereNotNull('shipments.purchased_at');
+        $dispatched = fn ($query) => $query->whereExists($hasCarrierScan)->orWhere(
+            fn ($manual) => $manual->whereNotNull('shipped_at')->where(
+                fn ($known) => $known->whereExists($manualDispatch)->orWhereNotExists($labelHistory)
+            )
+        );
+        $applyFilter = function ($query, string $mode) use ($hasLabel, $dispatched) {
             if ($mode === 'without_label') {
-                $query->whereNull('shipped_at')
-                    ->whereNotExists(function ($sub) {
-                        $sub->selectRaw('1')
-                            ->from('shipments')
-                            ->whereColumn('shipments.order_id', 'orders.id')
-                            ->where('shipments.status', 'purchased');
-                    });
+                $query->whereNot($dispatched)->whereNotExists($hasLabel);
             } elseif ($mode === 'with_label') {
-                $query->whereExists(function ($sub) {
-                    $sub->selectRaw('1')
-                        ->from('shipments')
-                        ->whereColumn('shipments.order_id', 'orders.id')
-                        ->where('shipments.status', 'purchased')
-                        ->where(function ($ts) {
-                            $ts->whereNull('shipments.tracking_status')
-                                ->orWhereNotIn('shipments.tracking_status', ['in_transit', 'out_for_delivery', 'delivered']);
-                        });
-                });
+                $query->whereExists($hasLabel)->whereNot($dispatched);
             } elseif ($mode === 'shipped') {
-                $query->where(function ($w) {
-                    $w->whereNotNull('shipped_at')
-                        ->orWhereExists(function ($sub) {
-                            $sub->selectRaw('1')
-                                ->from('shipments')
-                                ->whereColumn('shipments.order_id', 'orders.id')
-                                ->where('shipments.status', 'purchased')
-                                ->whereIn('shipments.tracking_status', ['in_transit', 'out_for_delivery', 'delivered']);
-                        });
-                });
+                $query->where($dispatched);
             }
         };
 
@@ -238,17 +229,20 @@ class ShippingController extends Controller
             });
         }
 
-        $orderRows = $query->limit(60)->get();
+        $orderRows = $query->select('orders.*')
+            ->selectSub(DB::query()->selectRaw('1')->where($dispatched), 'is_dispatched')
+            ->limit(60)->get();
         $orderIds = $orderRows->pluck('id')->all();
         $latestShipments = empty($orderIds)
             ? collect()
             : Shipment::where('store_id', $storeId)
                 ->whereIn('order_id', $orderIds)
+                ->where('mode', 'production')
                 ->where('status', 'purchased')
                 ->orderByDesc('id')
                 ->get()
                 ->groupBy('order_id')
-                ->map(fn ($group) => $group->first());
+                ->map(fn ($group) => $group->first(fn ($shipment) => in_array($shipment->tracking_status, Shipment::DISPATCHED_TRACKING_STATUSES, true)) ?? $group->first());
 
         $orders = $orderRows->map(function (SalesOrder $order) use ($latestShipments) {
             $customer = $order->customer;
@@ -257,7 +251,7 @@ class ShippingController extends Controller
             $latest = $latestShipments->get($order->id);
 
             $shippingStage = 'without_label';
-            if ($order->shipped_at !== null || in_array($latest?->tracking_status, ['in_transit', 'out_for_delivery', 'delivered'], true)) {
+            if ($order->is_dispatched) {
                 $shippingStage = 'shipped';
             } elseif ($latest !== null) {
                 $shippingStage = 'with_label';
@@ -345,7 +339,7 @@ class ShippingController extends Controller
             ->where('store_id', $storeId)
             ->orderByDesc('id');
 
-        if (in_array($status, ['quoted', 'purchased', 'voided'], true)) {
+        if (in_array($status, ['quoted', 'purchasing', 'purchased', 'voided'], true)) {
             $query->where('status', $status);
         }
         if (in_array($mode, ['test', 'production'], true)) {
@@ -462,6 +456,8 @@ class ShippingController extends Controller
         $order = null;
         if (! empty($data['order_id'])) {
             $order = SalesOrder::where('store_id', $storeId)->findOrFail($data['order_id']);
+            abort_unless(in_array($order->status, ['reserved', 'confirmed', 'fulfilled'], true), 409, 'El pedido no admite una etiqueta.');
+            $this->ensureNoOtherLabel($order->id, $setting->mode);
         }
         $resolvedCustomerId = ! empty($data['customer_id']) ? (int) $data['customer_id'] : ($order?->customer_id ? (int) $order->customer_id : null);
         $customer = null;
@@ -598,7 +594,7 @@ class ShippingController extends Controller
         if ($shipment->status === 'purchased') {
             return response()->json(['data' => $shipment]);
         }
-        if ($shipment->status !== 'quoted' || ! $shipment->easypost_shipment_id) {
+        if (! in_array($shipment->status, ['quoted', 'purchasing'], true) || ! $shipment->easypost_shipment_id) {
             return response()->json(['message' => 'Esta cotización ya no está disponible para compra.'], 409);
         }
 
@@ -611,10 +607,42 @@ class ShippingController extends Controller
             return response()->json(['message' => 'Falta la API Key del modo con que se cotizó este envío.'], 422);
         }
 
+        $claimed = DB::transaction(function () use ($shipment, $storeId, $data) {
+            if ($shipment->order_id) {
+                $order = SalesOrder::where('store_id', $storeId)->lockForUpdate()->findOrFail($shipment->order_id);
+                abort_unless(in_array($order->status, ['reserved', 'confirmed', 'fulfilled'], true), 409, 'El pedido no admite una etiqueta.');
+                $this->ensureNoOtherLabel($order->id, $shipment->mode, $shipment->id);
+            }
+            $current = Shipment::query()->lockForUpdate()->findOrFail($shipment->id);
+            $shipment->setRawAttributes($current->getAttributes(), true);
+            if ($shipment->status !== 'quoted') {
+                abort_unless(in_array($shipment->status, ['purchased', 'purchasing'], true), 409, 'La cotización ya no está disponible.');
+
+                return false;
+            }
+            $shipment->forceFill(['status' => 'purchasing', 'rate_id' => $data['rate_id']])->save();
+
+            return true;
+        });
+        if ($shipment->status === 'purchased') {
+            return response()->json(['data' => $shipment]);
+        }
         try {
-            $bought = $client->buyShipment($apiKey, $shipment->easypost_shipment_id, $data['rate_id'], $shipment->label_format ?: 'PDF');
-        } catch (RuntimeException $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
+            $bought = $claimed
+                ? $client->buyShipment($apiKey, $shipment->easypost_shipment_id, $shipment->rate_id, $shipment->label_format ?: 'PDF')
+                : $client->getShipment($apiKey, $shipment->easypost_shipment_id);
+        } catch (EasyPostRejected $e) {
+            if ($claimed && $e->confirmsNoPurchase()) {
+                Shipment::whereKey($shipment->id)->where('status', 'purchasing')->update(['status' => 'quoted', 'rate_id' => null]);
+
+                return response()->json(['message' => $e->getMessage()], 422);
+            }
+            $bought = [];
+        } catch (\Illuminate\Http\Client\ConnectionException) {
+            $bought = [];
+        }
+        if (empty($bought['postage_label'])) {
+            return response()->json(['message' => 'EasyPost aún no confirma la compra. Vuelve a consultar esta misma etiqueta; no se realizará otro cobro.'], 409);
         }
 
         $selectedRate = $bought['selected_rate'] ?? [];
@@ -626,10 +654,14 @@ class ShippingController extends Controller
             default => $label['label_pdf_url'] ?? $label['label_url'] ?? null,
         };
 
-        DB::transaction(function () use ($shipment, $data, $bought, $selectedRate, $tracker, $labelUrl, $audit, $request) {
+        DB::transaction(function () use ($shipment, $bought, $selectedRate, $tracker, $labelUrl, $audit, $request) {
+            $current = Shipment::query()->lockForUpdate()->findOrFail($shipment->id);
+            if ($current->status !== 'purchasing') {
+                return;
+            }
             $shipment->fill([
                 'status' => 'purchased',
-                'rate_id' => $data['rate_id'],
+                'rate_id' => $selectedRate['id'] ?? $shipment->rate_id,
                 'carrier' => $selectedRate['carrier'] ?? $shipment->carrier,
                 'service' => $selectedRate['service'] ?? $shipment->service,
                 'rate_amount' => isset($selectedRate['rate']) ? (string) $selectedRate['rate'] : null,
@@ -643,13 +675,6 @@ class ShippingController extends Controller
             ]);
             $shipment->save();
 
-            if ($shipment->order_id && $shipment->mode === 'production') {
-                SalesOrder::where('store_id', $shipment->store_id)
-                    ->whereKey($shipment->order_id)
-                    ->whereNull('shipped_at')
-                    ->update(['shipped_at' => now()]);
-            }
-
             $audit->record('shipping.label.purchased', $shipment, after: [
                 'mode' => $shipment->mode,
                 'carrier' => $shipment->carrier,
@@ -662,6 +687,14 @@ class ShippingController extends Controller
         return response()->json(['data' => $shipment->fresh(['customer:id,full_name,phone', 'order:id,basket_number,grand_total,currency'])]);
     }
 
+    private function ensureNoOtherLabel(int $orderId, string $mode, ?int $except = null): void
+    {
+        $blocked = Shipment::where('order_id', $orderId)->where('mode', $mode)
+            ->blocksLabelPurchase()
+            ->when($except !== null, fn ($query) => $query->whereKeyNot($except))->exists();
+        abort_if($blocked, 409, 'Este apartado ya tiene una etiqueta comprada o pendiente de confirmación. Revisa el historial de envíos.');
+    }
+
     public function refund(Request $request, StoreContext $context, EasyPostClient $client, AuditTrailService $audit)
     {
         $storeId = $context->store()->id;
@@ -669,6 +702,7 @@ class ShippingController extends Controller
         if ($shipment->status !== 'purchased' || ! $shipment->easypost_shipment_id) {
             return response()->json(['message' => 'Solo se pueden reembolsar etiquetas compradas.'], 409);
         }
+        abort_if($shipment->refund_status === 'submitted', 409, 'El reembolso ya está pendiente de confirmación por EasyPost.');
 
         $setting = $this->settingForStore($storeId);
         $apiKey = $shipment->mode === 'production'
@@ -685,10 +719,19 @@ class ShippingController extends Controller
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
-        $shipment->refund_status = $res['refund_status'] ?? 'submitted';
-        $shipment->status = 'voided';
-        $shipment->voided_at = now();
-        $shipment->save();
+        DB::transaction(function () use ($shipment, $res) {
+            $current = Shipment::query()->lockForUpdate()->findOrFail($shipment->id);
+            if ($current->status !== 'purchased') {
+                return;
+            }
+            $current->refund_status = $res['refund_status'] ?? 'submitted';
+            if ($current->refund_status === 'refunded') {
+                $current->status = 'voided';
+                $current->voided_at = now();
+            }
+            $current->save();
+        });
+        $shipment->refresh();
 
         $audit->record('shipping.label.refunded', $shipment, after: [
             'refund_status' => $shipment->refund_status,
@@ -702,7 +745,7 @@ class ShippingController extends Controller
     {
         $storeId = $context->store()->id;
         $shipment = Shipment::where('store_id', $storeId)->findOrFail($request->route('shipment'));
-        if (! $shipment->easypost_tracker_id) {
+        if (! $shipment->easypost_tracker_id && $shipment->refund_status !== 'submitted') {
             return response()->json(['message' => 'Este envío todavía no tiene un rastreador de EasyPost.'], 409);
         }
 
@@ -716,16 +759,31 @@ class ShippingController extends Controller
         }
 
         try {
-            $tracker = $client->getTracker($apiKey, $shipment->easypost_tracker_id);
+            $refund = $shipment->refund_status === 'submitted'
+                ? ($client->getShipment($apiKey, $shipment->easypost_shipment_id)['refund_status'] ?? null)
+                : null;
+            $tracker = $shipment->easypost_tracker_id && $refund !== 'refunded'
+                ? $client->getTracker($apiKey, $shipment->easypost_tracker_id)
+                : [];
         } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
-        $shipment->tracking_status = $tracker['status'] ?? $shipment->tracking_status;
-        if (! empty($tracker['public_url'])) {
-            $shipment->tracker_public_url = $tracker['public_url'];
-        }
-        $shipment->save();
+        DB::transaction(function () use ($shipment, $tracker, $refund) {
+            if ($shipment->order_id) {
+                SalesOrder::whereKey($shipment->order_id)->lockForUpdate()->first();
+            }
+            $current = Shipment::query()->lockForUpdate()->findOrFail($shipment->id);
+            if ($current->refund_status === 'submitted' && in_array($refund, ['refunded', 'rejected', 'not_applicable'], true)) {
+                $current->refund_status = $refund;
+                $current->status = $refund === 'refunded' ? 'voided' : 'purchased';
+                $current->voided_at = $refund === 'refunded' ? ($current->voided_at ?? now()) : null;
+                $current->save();
+            }
+            if ($tracker !== [] && $current->status === 'purchased') {
+                $current->applyTracker($tracker);
+            }
+        });
 
         if (! empty($tracker['tracking_details']) && is_array($tracker['tracking_details'])) {
             foreach ($tracker['tracking_details'] as $detail) {

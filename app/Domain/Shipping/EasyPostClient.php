@@ -5,7 +5,6 @@ namespace App\Domain\Shipping;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
-use RuntimeException;
 
 class EasyPostClient
 {
@@ -32,7 +31,8 @@ class EasyPostClient
             $message = $fallbackMessage.' (HTTP '.$response->status().')';
         }
 
-        throw new RuntimeException($message, $response->status());
+        $code = $json['error']['code'] ?? null;
+        throw new EasyPostRejected($message, $response->status(), is_string($code) ? $code : null);
     }
 
     public function testConnection(string $apiKey): array
@@ -143,6 +143,11 @@ class EasyPostClient
         }
 
         return $bought;
+    }
+
+    public function getShipment(string $apiKey, string $shipmentId): array
+    {
+        return $this->unwrap($this->client($apiKey)->get('/shipments/'.rawurlencode($shipmentId)), 'No se pudo consultar la etiqueta en EasyPost');
     }
 
     public function refundShipment(string $apiKey, string $shipmentId): array

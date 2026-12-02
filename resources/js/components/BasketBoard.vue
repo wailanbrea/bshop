@@ -88,6 +88,71 @@ const amount = ref('');
 const paymentMethod = ref('cash');
 const deliverNow = ref(false);
 const reopenReason = ref('');
+const bulkMode = ref(false);
+const bulkItems = ref<Record<number, BasketCardData>>({});
+const bulkAction = ref('');
+const bulkResults = ref<{ id: number; message: string }[]>([]);
+const bulkSelection = computed(() => Object.values(bulkItems.value));
+const bulkActions = computed(() => [
+    ...(props.permissions.includes('sales.create') ? [
+        { value: 'invoice', label: 'Facturar' },
+        { value: 'deliver', label: 'Registrar entrega física' },
+        { value: 'dispatch', label: 'Marcar enviado' },
+        { value: 'reopen', label: 'Reabrir apartado' },
+    ] : []),
+    ...(props.permissions.includes('sales.cancel') ? [{ value: 'cancel', label: 'Cancelar apartado' }] : []),
+]);
+
+function toggleBulk(id: number) {
+    if (bulkItems.value[id]) {
+        delete bulkItems.value[id];
+        return;
+    }
+    const card = cards.value.find(item => item.id === id);
+    if (card) bulkItems.value[id] = card;
+}
+
+function openBulk(event: Event) {
+    opener.value = event.currentTarget as HTMLElement;
+    bulkAction.value = '';
+    bulkResults.value = [];
+    error.value = '';
+    modal.value = 'bulk';
+}
+
+async function applyBulk() {
+    if (locked.value || dirty.value || !bulkActions.value.some(action => action.value === bulkAction.value)) return;
+    const action = bulkAction.value;
+    const items = bulkSelection.value;
+    const storeRoot = root.value;
+    busy.value = true;
+    bulkResults.value = [];
+    let applied = 0;
+    try {
+        for (const item of items) {
+            const path = action === 'dispatch' ? `baskets/${item.id}/dispatch` : `sales/orders/${item.id}/${action}`;
+            try {
+                await api.post(`${storeRoot}/${path}`, { request_key: crypto.randomUUID(), version: item.version });
+                delete bulkItems.value[item.id];
+                applied++;
+            } catch (failure) {
+                const message = axios.isAxiosError(failure) && typeof failure.response?.data?.message === 'string'
+                    ? failure.response.data.message : errorMessage(failure);
+                bulkResults.value.push({ id: item.id, message: `#${item.number}: ${message}` });
+            }
+        }
+        if (applied) notice.value = `${applied} de ${items.length} apartados actualizados.`;
+        if (bulkResults.value.length === 0) modal.value = '';
+        if (selectedId.value && items.some(item => item.id === selectedId.value)) {
+            selectedId.value = null;
+            selected.value = null;
+            draft.value = null;
+        }
+        await load(page.value);
+    } finally {
+        busy.value = false;
+    }
+}
 const contact = ref({ full_name: '', phone: '', email: '', address: '', notes: '', version: 0 });
 const filters = [
     ['without_deposit', 'Sin depósito'],
@@ -667,7 +732,16 @@ onUnmounted(() => {
         </div>
         <p v-if="loading" role="status">Consultando apartados…</p>
         <p class="muted">{{ total }} apartados · {{ page }}/{{ lastPage }}</p>
-        <BasketGrid :baskets="cards" :selected-id="selectedId" :busy="locked" :columns="gridView" @select="select" />
+        <div v-if="bulkActions.length" class="actions">
+            <button type="button" class="button secondary" :disabled="locked || dirty" :aria-pressed="bulkMode" @click="bulkMode = !bulkMode; bulkItems = {}">
+                {{ bulkMode ? 'Salir de selección' : 'Seleccionar varios' }}
+            </button>
+            <template v-if="bulkMode">
+                <button type="button" class="button secondary" :disabled="locked || !cards.length" @click="cards.forEach(card => bulkItems[card.id] = card)">Seleccionar esta página</button>
+                <button type="button" class="button primary" :disabled="locked || dirty || !bulkSelection.length" @click="openBulk">Cambiar estado ({{ bulkSelection.length }})</button>
+            </template>
+        </div>
+        <BasketGrid :baskets="cards" :selected-id="selectedId" :busy="locked" :columns="gridView" :multiple="bulkMode" :checked-ids="bulkSelection.map(item => item.id)" @select="bulkMode ? toggleBulk($event) : select($event)" />
         <p v-if="!loading && !cards.length" class="panel empty">No hay apartados con estos filtros.</p>
         <div v-if="lastPage > 1" class="catalog-pagination">
             <button class="button secondary" :disabled="page <= 1 || loading || locked" @click="load(page - 1)">
@@ -680,7 +754,7 @@ onUnmounted(() => {
         <p v-if="selecting" role="status">Cargando el apartado seleccionado…</p>
         <div ref="detail" class="basket-detail-anchor">
             <BasketDetailPanel
-                v-if="selected && draft"
+                v-if="selected && draft && !bulkMode"
                 :order="selected" :timezone="business.timezone"
                 :draft="draft"
                 :quote="quote"
@@ -775,14 +849,30 @@ onUnmounted(() => {
                     cancel: 'Cancelar apartado',
                     deliver: 'Registrar entrega',
                     dispatch: 'Marcar mercancía enviada',
+                    bulk: 'Cambiar estado de apartados',
                 } as Record<string, string>
             )[modal] || 'Confirmar'
         "
         :return-focus="opener"
         :busy="busy || !!pending"
         @close="modal = ''"
-        ><form :id="formId" class="form-stack" @submit.prevent="confirm">
+        ><form :id="formId" class="form-stack" @submit.prevent="modal === 'bulk' ? applyBulk() : confirm()">
             <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+            <template v-if="modal === 'bulk'">
+                <p>{{ bulkSelection.length }} apartados seleccionados. Cada apartado se valida por separado.</p>
+                <ul v-if="bulkResults.length" class="notice error" role="alert">
+                    <li v-for="result in bulkResults" :key="result.id">{{ result.message }}</li>
+                </ul>
+                <label>Acción
+                    <select v-model="bulkAction" required :disabled="busy">
+                        <option value="" disabled>Selecciona una acción</option>
+                        <option v-for="action in bulkActions" :key="action.value" :value="action.value">{{ action.label }}</option>
+                    </select>
+                </label>
+                <p v-if="bulkAction === 'dispatch'">Confirma que los paquetes seleccionados ya fueron despachados.</p>
+                <p v-if="bulkAction === 'cancel'">Se liberará el inventario de los apartados que se puedan cancelar.</p>
+                <p v-if="bulkAction === 'invoice'">Se generarán las facturas sin enviarlas por WhatsApp.</p>
+            </template>
             <fieldset class="form-fields" :disabled="busy || !!pending">
                 <template v-if="modal === 'customer'"
                     ><label>Nombre del cliente<input v-model="contact.full_name" required maxlength="180" /></label
@@ -849,8 +939,8 @@ onUnmounted(() => {
         </form>
         <template #footer
             ><button class="button secondary" :disabled="busy || !!pending" @click="modal = ''">Cancelar</button
-            ><button class="button primary" type="submit" :form="formId" :disabled="busy || !!pending">
-                Confirmar operación
+            ><button class="button primary" type="submit" :form="formId" :disabled="busy || !!pending || (modal === 'bulk' && (!bulkAction || !bulkSelection.length))">
+                {{ modal === 'bulk' ? 'Aplicar a seleccionados' : 'Confirmar operación' }}
             </button></template
         ></AppDialog
     >

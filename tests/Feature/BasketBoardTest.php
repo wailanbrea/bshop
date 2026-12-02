@@ -6,11 +6,14 @@ use App\Domain\Business\InstallBusiness;
 use App\Domain\Catalog\ProductService;
 use App\Models\Customer;
 use App\Models\ProductVariant;
+use App\Models\Shipment;
 use App\Models\Store;
 use App\Models\User;
 use App\Models\Warehouse;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -60,6 +63,87 @@ class BasketBoardTest extends TestCase
         $preview = $this->postJson($this->root()."/baskets/$id/preview", $data)->assertOk()->json('data');
 
         return $this->patchJson($this->root()."/baskets/$id", [...$data, 'quote_hash' => $preview['quote_hash'], 'request_key' => (string) Str::uuid()]);
+    }
+
+    public function test_purchased_label_is_unique_and_carrier_scan_moves_the_basket_to_shipped(): void
+    {
+        $id = $this->basket();
+        $this->edit($id, 0, '1')->assertOk();
+        $root = $this->root().'/shipping';
+        $secret = 'shipping-webhook-fixture-secret';
+        DB::table('shipping_settings')->insert([
+            'store_id' => $this->store,
+            'mode' => 'production',
+            'production_api_key_encrypted' => Crypt::encryptString('fixture-key'),
+            'webhook_secret_encrypted' => Crypt::encryptString($secret),
+        ]);
+        $first = Shipment::create(['store_id' => $this->store, 'order_id' => $id, 'mode' => 'production', 'status' => 'quoted', 'easypost_shipment_id' => 'shp_first']);
+        $second = Shipment::create(['store_id' => $this->store, 'order_id' => $id, 'mode' => 'production', 'status' => 'quoted', 'easypost_shipment_id' => 'shp_second']);
+        Http::preventStrayRequests();
+        Http::fake(['https://api.easypost.com/v2/shipments/shp_first/buy' => Http::response([
+            'postage_label' => ['label_pdf_url' => 'https://example.test/label.pdf'],
+            'selected_rate' => ['id' => 'rate_one'],
+            'tracking_code' => 'test-tracking-code',
+            'tracker' => ['id' => 'trk_first', 'status' => 'pre_transit'],
+        ])]);
+        $this->postJson("$root/shipments/{$first->id}/buy", ['rate_id' => 'rate_one'])->assertOk()->assertJsonPath('data.status', 'purchased');
+        $this->postJson("$root/shipments/{$first->id}/buy", ['rate_id' => 'rate_one'])->assertOk();
+        $this->postJson("$root/shipments/{$second->id}/buy", ['rate_id' => 'rate_two'])->assertConflict();
+        Http::assertSentCount(1);
+        $this->assertDatabaseHas('orders', ['id' => $id, 'shipped_at' => null]);
+        // Earlier versions wrote shipped_at at purchase even without a carrier scan.
+        DB::table('orders')->where('id', $id)->update(['shipped_at' => now()]);
+        $this->getJson("$root/pending-orders?filter=with_label")->assertOk()
+            ->assertJsonPath('data.0.shipping_stage', 'with_label')
+            ->assertJsonPath('counts.shipped', 0);
+        DB::table('orders')->where('id', $id)->update(['shipped_at' => null]);
+
+        $path = '/webhooks/easypost';
+        $timestamp = now()->toRfc2822String();
+        $body = json_encode(['id' => 'evt_first', 'description' => 'tracker.updated', 'mode' => 'production', 'result' => [
+            'id' => 'trk_first', 'shipment_id' => 'shp_first', 'status' => 'in_transit',
+        ]], JSON_THROW_ON_ERROR);
+        $headers = ['CONTENT_TYPE' => 'application/json', 'HTTP_X_TIMESTAMP' => $timestamp, 'HTTP_X_PATH' => $path];
+        $this->call('POST', $path, [], [], [], $headers, $body)->assertForbidden();
+        $headers['HTTP_X_HMAC_SIGNATURE_V2'] = 'hmac-sha256-hex='.hash_hmac('sha256', $timestamp.'POST'.$path.$body, $secret);
+        $this->call('POST', $path, [], [], [], $headers, $body)->assertOk();
+        $this->call('POST', $path, [], [], [], $headers, $body)->assertOk();
+        $this->assertDatabaseCount('shipment_events', 1);
+        $this->assertNotNull(DB::table('orders')->where('id', $id)->value('shipped_at'));
+        $this->getJson("$root/pending-orders?filter=shipped")->assertOk()
+            ->assertJsonPath('data.0.shipping_stage', 'shipped')
+            ->assertJsonPath('data.0.latest_shipment.tracking_status', 'in_transit')
+            ->assertJsonPath('counts.with_label', 0);
+    }
+
+    public function test_uncertain_purchase_blocks_other_quotes_and_recovers_without_second_charge(): void
+    {
+        $id = $this->basket();
+        $this->edit($id, 0, '1')->assertOk();
+        $root = $this->root().'/shipping';
+        DB::table('shipping_settings')->insert([
+            'store_id' => $this->store,
+            'mode' => 'production',
+            'production_api_key_encrypted' => Crypt::encryptString('fixture-key'),
+        ]);
+        $original = Shipment::create(['store_id' => $this->store, 'order_id' => $id, 'mode' => 'production', 'easypost_shipment_id' => 'shp_uncertain']);
+        $other = Shipment::create(['store_id' => $this->store, 'order_id' => $id, 'mode' => 'production', 'easypost_shipment_id' => 'shp_alternative']);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://api.easypost.com/v2/shipments/shp_uncertain/buy' => Http::response([], 503),
+            'https://api.easypost.com/v2/shipments/shp_uncertain' => Http::response([
+                'postage_label' => ['label_pdf_url' => 'https://example.test/recovered.pdf'],
+                'selected_rate' => ['id' => 'rate_original'],
+            ]),
+        ]);
+
+        $this->postJson("$root/shipments/{$original->id}/buy", ['rate_id' => 'rate_original'])->assertConflict();
+        $this->assertDatabaseHas('shipments', ['id' => $original->id, 'status' => 'purchasing']);
+        $this->postJson("$root/shipments/{$other->id}/buy", ['rate_id' => 'rate_alternative'])->assertConflict();
+        $this->postJson("$root/shipments/{$original->id}/buy", ['rate_id' => 'rate_original'])->assertOk()
+            ->assertJsonPath('data.status', 'purchased');
+        Http::assertSentCount(2);
+        $this->assertCount(1, Http::recorded(fn ($request) => $request->method() === 'POST'));
     }
 
     public function test_saved_edits_adjust_only_reservation_delta_and_preserve_deposits_prices(): void

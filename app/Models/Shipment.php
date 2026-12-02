@@ -2,12 +2,42 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 class Shipment extends Model
 {
+    public const DISPATCHED_TRACKING_STATUSES = ['in_transit', 'out_for_delivery', 'delivered', 'available_for_pickup', 'return_to_sender'];
+
+    public function scopeBlocksLabelPurchase(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $query) => $query->whereIn('status', ['purchased', 'purchasing'])
+            ->orWhere(fn (Builder $legacy) => $legacy->where('status', 'voided')->where('refund_status', 'submitted')));
+    }
+
+    public function applyTracker(array $tracker): void
+    {
+        $status = $tracker['status'] ?? null;
+        if (is_string($status) && $status !== '' && ! ($this->tracking_status === 'delivered' && $status !== 'delivered')
+            && ! (in_array($this->tracking_status, self::DISPATCHED_TRACKING_STATUSES, true) && in_array($status, ['unknown', 'pre_transit'], true))) {
+            $this->tracking_status = $status;
+        }
+        if (! empty($tracker['public_url'])) {
+            $this->tracker_public_url = $tracker['public_url'];
+        }
+        $this->save();
+        if ($this->mode === 'production' && $this->order_id && $this->status === 'purchased'
+            && in_array($this->tracking_status, self::DISPATCHED_TRACKING_STATUSES, true)) {
+            $this->order()->whereNull('shipped_at')->update([
+                'shipped_at' => now(),
+                'lock_version' => DB::raw('lock_version + 1'),
+            ]);
+        }
+    }
+
     protected $fillable = [
         'store_id',
         'order_id',

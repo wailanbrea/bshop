@@ -12,6 +12,7 @@ use App\Models\Customer;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\SalesOrder;
+use App\Models\Shipment;
 use App\Models\Store;
 use App\Models\User;
 use App\Models\Warehouse;
@@ -281,6 +282,11 @@ final class SalesService
             $order = SalesOrder::where('store_id', $context->store()->id)->lockForUpdate()->findOrFail($orderId);
             abort_if($order->lock_version !== $data['version'], 409, 'El pedido cambió. Actualiza antes de continuar.');
             abort_if($order->status === 'cancelled', 409, 'La canasta está cancelada.');
+            if (in_array($action, ['cancel', 'reopen'], true)) {
+                abort_if(Shipment::where('order_id', $orderId)->where('mode', 'production')
+                    ->blocksLabelPurchase()->exists(),
+                    409, 'El pedido tiene una etiqueta activa o pendiente. Revisa el envío antes de cambiar el estado.');
+            }
             $invoice = OrderInvoice::query($order->id)->lockForUpdate()->first();
             if ($invoice && in_array($action, ['payment', 'invoice'], true)) {
                 abort_if(ReturnReceiptState::pendingInvoice($invoice->id, true), 409, 'La factura tiene una devolución recibida con ajuste económico pendiente. Concilia la devolución antes de registrar nuevos cobros.');

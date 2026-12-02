@@ -35,6 +35,52 @@ const test=base.extend<{board:{orders:SavedOrder[];writes:any[];lost:boolean;con
 test.use({serviceWorkers: 'block'});
 async function board(page:import('@playwright/test').Page){await page.goto('/app/apartados');await expect(page.getByRole('heading',{name:'Tablero de Apartados',exact:true})).toBeVisible();await expect(page.locator('.basket-card')).toHaveCount(2);}
 
+test('shipping history uses order cards to open one tracking timeline', async ({page, board: _state}) => {
+    await page.route('**/shipping/settings', route => route.fulfill({json: {data: {
+        mode: 'production', active_key_configured: true, label_format: 'PDF', label_size: '4x6', package_presets: [],
+    }}}));
+    await page.route('**/shipping/pending-orders**', route => route.fulfill({json: {data: []}}));
+    await page.route('**/shipping/shipments**', route => route.fulfill({json: {data: [
+        {id: 10, order_id: 1, order: {id: 1, basket_number: '85'}, status: 'purchased', mode: 'production', tracking_status: 'in_transit', tracking_code: 'QA-10', events: [
+            {id: 11, status: 'in_transit', event_type: 'tracker.updated', payload: {detail: {message: 'Paquete recibido por el transportista'}}},
+        ]},
+        {id: 20, order_id: null, status: 'purchased', mode: 'production', tracking_status: 'pre_transit', events: []},
+    ], meta: {current_page: 1, last_page: 1}}}));
+
+    await page.goto('/app/envios');
+    await page.getByRole('button', {name: 'Historial y rastreo'}).click();
+    const grid = page.getByRole('region', {name: 'Envíos del historial'});
+    await expect(page.getByRole('heading', {name: 'Eventos de rastreo'})).toHaveCount(0);
+    await grid.getByRole('button', {name: /Pedido #85/}).click();
+    await expect(page.getByRole('heading', {name: 'Rastreo · Pedido #85'})).toBeFocused();
+    await expect(page.getByText('Paquete recibido por el transportista')).toBeVisible();
+    await grid.getByRole('button', {name: /Envío manual #20/}).click();
+    await expect(page.getByRole('heading', {name: 'Rastreo · Envío manual #20'})).toBeFocused();
+    await expect(page.getByText('Paquete recibido por el transportista')).toHaveCount(0);
+});
+
+test('bulk basket status reports rejected rows without applying successful rows again', async ({page, board: state}) => {
+    const attempts: number[] = [];
+    await page.route(/\/sales\/orders\/[12]\/cancel$/, async route => {
+        const id = Number(new URL(route.request().url()).pathname.split('/').at(-2));
+        attempts.push(id);
+        if (id === 1) return route.fulfill({status: 409, json: {message: 'El apartado tiene depósitos registrados.'}});
+        state.orders[1].status = 'cancelled';
+        return route.fulfill({json: {data: {order: state.orders[1]}}});
+    });
+
+    await board(page);
+    await page.getByRole('button', {name: 'Seleccionar varios'}).click();
+    await page.getByRole('button', {name: 'Seleccionar esta página'}).click();
+    await page.getByRole('button', {name: 'Cambiar estado (2)'}).click();
+    const dialog = page.getByRole('dialog', {name: 'Cambiar estado de apartados'});
+    await dialog.getByLabel('Acción').selectOption('cancel');
+    await dialog.getByRole('button', {name: 'Aplicar a seleccionados'}).click();
+    await expect(dialog.getByRole('alert')).toContainText('#1: El apartado tiene depósitos registrados.');
+    await expect(dialog).toContainText('1 apartados seleccionados');
+    expect(attempts).toEqual([1, 2]);
+});
+
 test('editing a saved basket selects clothing color before its available size',async({page,board:state})=>{
     await page.route('**/api/v1/business/stores/*/sales/catalog**',route=>route.fulfill({json:{data:[{id:9,name:'Blusa',track_stock:true,unit_code:'unit',category_id:1,image:null,variants:[
         {id:21,sku:'BLUSA-VS',price:'15.0000',available:'5.0000',attributes:[{name:'Color',value:'Verde'},{name:'Talla',value:'S'}]},

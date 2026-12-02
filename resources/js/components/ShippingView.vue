@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api, errorMessage } from '../api';
 import { amount } from '../catalog';
 import { looksLikeFullAddress, parseAddressText, readClipboardText } from '../lib/parseAddress';
@@ -103,7 +103,8 @@ type ShipmentRecord = {
     order_id: number | null;
     customer_id: number | null;
     mode: 'test' | 'production';
-    status: 'quoted' | 'purchased' | 'voided';
+    status: 'quoted' | 'purchasing' | 'purchased' | 'voided';
+    rate_id?: string | null;
     carrier: string | null;
     service: string | null;
     rate_amount: string | null;
@@ -198,13 +199,17 @@ const totalParcelOz = computed(() => {
 });
 const editablePresets = ref<(PackagePreset & { weight_lb: number })[]>([]);
 const quotedShipment = ref<ShipmentRecord | null>(null);
+const selectedExistingLabel = computed(() => purchasedShipment.value?.order_id === selectedOrderId.value && purchasedShipment.value?.mode === 'production'
+    ? purchasedShipment.value
+    : pendingOrders.value.find(order => order.id === selectedOrderId.value)?.latest_shipment);
 const quotedRates = ref<RateOption[]>([]);
 const purchasedShipment = ref<ShipmentRecord | null>(null);
 
 // History state
 const shipments = ref<ShipmentRecord[]>([]);
-const expandedShipmentIds = ref<number[]>([]);
-const historyStatus = ref('');
+const selectedHistoryId = ref<number | null>(null);
+const historyDetail = ref<HTMLElement | null>(null);
+const historyStatus = ref('purchased');
 const historyMode = ref('');
 const historyTracking = ref('');
 const historyCarrier = ref('');
@@ -212,12 +217,26 @@ const historySearch = ref('');
 const historyPage = ref(1);
 const historyLastPage = ref(1);
 
-function toggleEvents(shipmentId: number) {
-    if (expandedShipmentIds.value.includes(shipmentId)) {
-        expandedShipmentIds.value = expandedShipmentIds.value.filter(id => id !== shipmentId);
-    } else {
-        expandedShipmentIds.value = [...expandedShipmentIds.value, shipmentId];
-    }
+const selectedHistoryShipment = computed(() => shipments.value.find(shipment => shipment.id === selectedHistoryId.value));
+
+async function selectHistoryShipment(shipmentId: number) {
+    selectedHistoryId.value = shipmentId;
+    await nextTick();
+    historyDetail.value?.focus();
+}
+
+function shipmentReference(shipment: ShipmentRecord): string {
+    if (shipment.order) return `Pedido #${shipment.order.basket_number || shipment.order.id}`;
+    if (shipment.order_id) return `Pedido #${shipment.order_id}`;
+    return `Envío manual #${shipment.id}`;
+}
+
+function shipmentStatus(shipment: ShipmentRecord): string {
+    if (shipment.refund_status === 'submitted') return 'Reembolso pendiente';
+    if (shipment.status === 'purchased') return trackingLabels[shipment.tracking_status || ''] || shipment.tracking_status || 'Etiqueta comprada';
+    if (shipment.status === 'purchasing') return 'Compra por confirmar';
+    if (shipment.status === 'voided') return 'Anulado';
+    return 'Cotizado';
 }
 
 function eventSummary(ev: ShipmentEventItem): { message: string; location: string } {
@@ -638,7 +657,7 @@ async function verifyRecipientAddress() {
 }
 
 async function quoteRates() {
-    if (!root.value || busy.value) return;
+    if (!root.value || busy.value || (settings.value?.mode === 'production' && selectedExistingLabel.value)) return;
     busy.value = true;
     error.value = '';
     notice.value = '';
@@ -691,8 +710,26 @@ async function buyLabel(rate: RateOption) {
         purchasedShipment.value = bought;
         quotedShipment.value = null;
         quotedRates.value = [];
+        if (bought.mode === 'production' && bought.order_id) orderFilter.value = 'with_label';
         notice.value = `¡Etiqueta comprada! Tracking: ${bought.tracking_code || 'generado'}.`;
         await Promise.all([loadPendingOrders(), loadHistory(1)]);
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        busy.value = false;
+    }
+}
+
+async function recoverLabel(shipment: ShipmentRecord) {
+    if (!root.value || !shipment.rate_id || busy.value) return;
+    busy.value = true;
+    error.value = '';
+    notice.value = '';
+    try {
+        const result = await api.post(`${root.value}/shipments/${shipment.id}/buy`, { rate_id: shipment.rate_id });
+        if (result.data.data.mode === 'production' && shipment.order_id) orderFilter.value = 'with_label';
+        notice.value = 'Compra confirmada por EasyPost. La etiqueta está disponible.';
+        await Promise.all([loadHistory(1), loadPendingOrders()]);
     } catch (e) {
         error.value = errorMessage(e);
     } finally {
@@ -710,6 +747,7 @@ async function refundShipment(shipment: ShipmentRecord) {
         const updated = (await api.post(`${root.value}/shipments/${shipment.id}/refund`)).data.data as ShipmentRecord;
         shipments.value = shipments.value.map(s => (s.id === updated.id ? updated : s));
         notice.value = `Solicitud de reembolso enviada (${updated.refund_status || 'submitted'}).`;
+        await loadPendingOrders();
     } catch (e) {
         error.value = errorMessage(e);
     } finally {
@@ -725,6 +763,7 @@ async function refreshTracking(shipment: ShipmentRecord) {
         const updated = (await api.post(`${root.value}/shipments/${shipment.id}/refresh-tracking`)).data.data as ShipmentRecord;
         shipments.value = shipments.value.map(s => (s.id === updated.id ? updated : s));
         notice.value = `Estado actualizado: ${trackingLabels[updated.tracking_status || ''] || updated.tracking_status || 'pendiente'}.`;
+        await loadPendingOrders();
     } catch (e) {
         error.value = errorMessage(e);
     } finally {
@@ -1010,11 +1049,15 @@ onMounted(async () => {
                         v-if="canCreate"
                         type="button"
                         class="button primary"
-                        :disabled="busy || !settings?.active_key_configured || !toAddress.name || !toAddress.street1 || !toAddress.city || !toAddress.state || !toAddress.zip"
+                        :disabled="busy || (settings?.mode === 'production' && !!selectedExistingLabel) || !settings?.active_key_configured || !toAddress.name || !toAddress.street1 || !toAddress.city || !toAddress.state || !toAddress.zip"
                         @click="quoteRates"
                     >
                         {{ busy ? 'Consultando EasyPost…' : 'Cotizar tarifas en vivo' }}
                     </button>
+                    <template v-if="settings?.mode === 'production' && selectedExistingLabel">
+                        <span class="muted">Este pedido ya tiene etiqueta.</span>
+                        <a v-if="selectedExistingLabel.label_url" :href="selectedExistingLabel.label_url" target="_blank" rel="noopener noreferrer" class="button secondary">Abrir etiqueta existente</a>
+                    </template>
                 </div>
 
                 <!-- Quoted rates -->
@@ -1045,6 +1088,7 @@ onMounted(async () => {
                 <select v-model="historyStatus">
                     <option value="">Todas las etiquetas</option>
                     <option value="purchased">Compradas</option>
+                    <option value="purchasing">Pendientes de confirmación</option>
                     <option value="voided">Anuladas / Reembolsadas</option>
                     <option value="quoted">Solo cotizadas</option>
                 </select>
@@ -1073,39 +1117,63 @@ onMounted(async () => {
             </div>
 
             <p v-if="loading" class="muted">Cargando historial de envíos…</p>
-            <p v-else-if="!shipments.length" class="muted">Todavía no hay envíos registrados en esta sucursal.</p>
-            <div v-else class="ship-history-list">
-                <article v-for="s in shipments" :key="s.id" class="ship-history-card">
+            <p v-else-if="!shipments.length" class="muted">No hay envíos con estos filtros.</p>
+            <div v-else class="basket-grid-container">
+                <section class="basket-grid" aria-label="Envíos del historial">
+                    <button
+                        v-for="shipment in shipments"
+                        :key="shipment.id"
+                        type="button"
+                        class="basket-card ship-history-choice"
+                        :class="{ selected: shipment.id === selectedHistoryId }"
+                        :aria-pressed="shipment.id === selectedHistoryId"
+                        @click="selectHistoryShipment(shipment.id)"
+                    >
+                        <small>{{ shipment.mode === 'production' ? 'Producción' : 'Pruebas' }} · Etiqueta #{{ shipment.id }}</small>
+                        <strong class="basket-number">{{ shipmentReference(shipment) }}</strong>
+                        <strong class="basket-customer-name">{{ shipment.customer?.full_name || shipment.to_address?.name || 'Destinatario' }}</strong>
+                        <span v-if="shipment.carrier">{{ shipment.carrier }} {{ shipment.service }}</span>
+                        <span class="basket-flags"><span>{{ shipmentStatus(shipment) }}</span></span>
+                        <span v-if="shipment.id === selectedHistoryId" class="basket-selection" aria-hidden="true">✓</span>
+                    </button>
+                </section>
+            </div>
+            <div v-if="historyLastPage > 1" class="ship-pagination">
+                <button type="button" class="button secondary" :disabled="historyPage <= 1 || loading" @click="loadHistory(historyPage - 1)">Anterior</button>
+                <span>Página {{ historyPage }} de {{ historyLastPage }}</span>
+                <button type="button" class="button secondary" :disabled="historyPage >= historyLastPage || loading" @click="loadHistory(historyPage + 1)">Siguiente</button>
+            </div>
+            <p v-if="!loading && shipments.length && !selectedHistoryShipment" class="muted">Selecciona un pedido para ver su rastreo y los movimientos de la etiqueta.</p>
+                <article v-if="selectedHistoryShipment" class="ship-history-card" aria-labelledby="ship-history-detail-title">
                     <div class="ship-history-top">
                         <div class="ship-status-badges">
-                            <strong>#{{ s.id }} · {{ s.customer?.full_name || s.to_address?.name || 'Destinatario' }}</strong>
-                            <span class="ship-pill" :class="s.mode === 'production' ? 'is-prod' : 'is-test'">{{ s.mode === 'production' ? 'Prod' : 'Test' }}</span>
-                            <span class="ship-pill is-neutral">{{ s.status === 'purchased' ? (trackingLabels[s.tracking_status || ''] || s.tracking_status || 'Comprado') : s.status === 'voided' ? 'Anulado' : 'Cotizado' }}</span>
+                            <h3 id="ship-history-detail-title" ref="historyDetail" tabindex="-1">Rastreo · {{ shipmentReference(selectedHistoryShipment) }}</h3>
+                            <span class="ship-pill" :class="selectedHistoryShipment.mode === 'production' ? 'is-prod' : 'is-test'">{{ selectedHistoryShipment.mode === 'production' ? 'Producción' : 'Pruebas' }}</span>
+                            <span class="ship-pill is-neutral">{{ shipmentStatus(selectedHistoryShipment) }}</span>
                         </div>
-                        <strong v-if="s.rate_amount" class="ship-price">{{ amount(s.rate_amount, s.currency) }}</strong>
+                        <strong v-if="selectedHistoryShipment.rate_amount" class="ship-price">{{ amount(selectedHistoryShipment.rate_amount, selectedHistoryShipment.currency) }}</strong>
                     </div>
                     <p class="muted ship-history-meta">
-                        {{ s.carrier || '—' }} {{ s.service || '' }}
-                        <template v-if="s.tracking_code"> · Tracking: <strong>{{ s.tracking_code }}</strong></template>
-                        <template v-if="s.order"> · Pedido #{{ s.order.basket_number || s.order.id }}</template>
+                        {{ selectedHistoryShipment.carrier || '—' }} {{ selectedHistoryShipment.service || '' }}
+                        <template v-if="selectedHistoryShipment.tracking_code"> · Número de rastreo: <strong>{{ selectedHistoryShipment.tracking_code }}</strong></template>
                     </p>
                     <div class="ship-actions-row">
-                        <a v-if="s.label_url" :href="s.label_url" target="_blank" rel="noopener noreferrer" class="button primary">Etiqueta 4×6</a>
-                        <a v-if="s.tracker_public_url" :href="s.tracker_public_url" target="_blank" rel="noopener noreferrer" class="button secondary">Rastreo</a>
-                        <button v-if="s.tracking_code" type="button" class="button secondary" @click="copyText(s.tracking_code, 'Tracking')">Copiar tracking</button>
-                        <button v-if="s.tracking_code" type="button" class="button secondary" @click="openWhatsAppTracking(s)">WhatsApp</button>
-                        <button v-if="s.status === 'purchased'" type="button" class="button secondary" :disabled="busy" @click="refreshTracking(s)">Actualizar estado</button>
-                        <button type="button" class="button secondary" @click="toggleEvents(s.id)">
-                            {{ expandedShipmentIds.includes(s.id) ? 'Ocultar eventos' : `Ver eventos (${s.events?.length || 0})` }}
-                        </button>
-                        <button v-if="s.status === 'purchased' && canCreate" type="button" class="button secondary" :disabled="busy" @click="refundShipment(s)">Reembolsar</button>
+                        <a v-if="selectedHistoryShipment.label_url" :href="selectedHistoryShipment.label_url" target="_blank" rel="noopener noreferrer" class="button primary">Etiqueta 4×6</a>
+                        <a v-if="selectedHistoryShipment.tracker_public_url" :href="selectedHistoryShipment.tracker_public_url" target="_blank" rel="noopener noreferrer" class="button secondary">Abrir rastreo</a>
+                        <button v-if="selectedHistoryShipment.tracking_code" type="button" class="button secondary" @click="copyText(selectedHistoryShipment.tracking_code, 'Rastreo')">Copiar rastreo</button>
+                        <button v-if="selectedHistoryShipment.tracking_code" type="button" class="button secondary" @click="openWhatsAppTracking(selectedHistoryShipment)">WhatsApp</button>
+                        <button v-if="selectedHistoryShipment.status === 'purchased' || selectedHistoryShipment.refund_status === 'submitted'" type="button" class="button secondary" :disabled="busy" @click="refreshTracking(selectedHistoryShipment)">Actualizar estado</button>
+                        <button v-if="selectedHistoryShipment.status === 'purchasing' && canCreate" type="button" class="button secondary" :disabled="busy" @click="recoverLabel(selectedHistoryShipment)">Consultar compra</button>
+                        <button v-if="selectedHistoryShipment.status === 'purchased' && selectedHistoryShipment.refund_status !== 'submitted' && canCreate" type="button" class="button secondary" :disabled="busy" @click="refundShipment(selectedHistoryShipment)">Reembolsar</button>
                     </div>
-                    <div v-if="expandedShipmentIds.includes(s.id)" class="ship-events-box">
-                        <p v-if="!s.events?.length" class="muted ship-empty">
-                            Aún no se han recibido eventos de EasyPost para este envío. Pulsa «Actualizar estado» para consultar ahora.
+                    <div class="ship-events-box">
+                        <h4>Eventos de rastreo</h4>
+                        <p v-if="!selectedHistoryShipment.events?.length" class="muted ship-empty">
+                            Aún no hay eventos registrados para este envío.
+                            <template v-if="selectedHistoryShipment.status === 'purchased'"> Pulsa «Actualizar estado» para consultar EasyPost.</template>
                         </p>
                         <ul v-else class="ship-timeline">
-                            <li v-for="ev in s.events" :key="ev.id" class="ship-timeline-item">
+                            <li v-for="ev in selectedHistoryShipment.events" :key="ev.id" class="ship-timeline-item">
                                 <div class="ship-timeline-head">
                                     <span class="ship-pill is-neutral">{{ trackingLabels[ev.status || ''] || ev.status || ev.event_type }}</span>
                                     <small class="muted">{{ formatEventDate(ev.received_at) }}</small>
@@ -1116,12 +1184,6 @@ onMounted(async () => {
                         </ul>
                     </div>
                 </article>
-            </div>
-            <div v-if="historyLastPage > 1" class="ship-pagination">
-                <button type="button" class="button secondary" :disabled="historyPage <= 1" @click="loadHistory(historyPage - 1)">Anterior</button>
-                <span>Página {{ historyPage }} de {{ historyLastPage }}</span>
-                <button type="button" class="button secondary" :disabled="historyPage >= historyLastPage" @click="loadHistory(historyPage + 1)">Siguiente</button>
-            </div>
         </section>
 
         <!-- TAB 3: EasyPost Settings -->
@@ -1266,7 +1328,8 @@ onMounted(async () => {
 .ship-rate-info { display: grid; gap: 2px; min-width: 0; }
 .ship-rate-buy { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ship-history-filters { display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr)) auto; gap: 10px; }
-.ship-history-list { display: grid; gap: 10px; }
+.ship-history-choice .basket-number { font-size: 1.1rem; }
+.ship-history-card h3 { scroll-margin-top: 6rem; }
 .ship-history-card { display: grid; gap: 8px; padding: 14px; border-radius: 12px; border: 1px solid #e6e0f2; background: #fff; }
 .ship-history-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .ship-history-meta { margin: 0; font-size: 13px; }

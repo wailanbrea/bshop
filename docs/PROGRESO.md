@@ -5,6 +5,24 @@ del propietario. Los registros anteriores al apartado de conversión conservan
 la evidencia histórica; sus pruebas multiempresa no describen la versión actual.
 Consultar `ARQUITECTURA_VIGENTE.md` y el último registro antes de continuar.
 
+### 2026-12-01 — Selección de apartados y etiquetas de envío
+
+El tablero permite seleccionar apartados y ejecutar las transiciones existentes,
+con resultado individual. La compra de una etiqueta de producción reserva la
+compra por pedido antes de llamar a EasyPost. Si no hay respuesta definitiva,
+«Consultar compra» consulta el mismo envío remoto sin repetir el cargo.
+El filtro «Con etiqueta» distingue la compra del despacho; los escaneos se
+actualizan por webhook autenticado de EasyPost o con «Actualizar estado».
+El historial muestra las etiquetas en tarjetas por pedido y abre el rastreo
+seleccionado debajo; las cotizaciones siguen disponibles desde el filtro.
+
+Verificación local: `npm run build` correcto; PHPUnit con filtro
+`BasketBoard|OrderReopen|PaymentReversals`, 17 pruebas y 264 aserciones en SQLite
+`:memory:`; `npm run test:tablet -- baskets.spec.ts --grep "shipping history uses|bulk basket status|editing an abono"`,
+18 pruebas en seis perfiles con APIs simuladas (`BSHOP_BROWSER_OFFLINE=1`).
+Pendiente: despliegue, verificación del webhook de la cuenta de producción y
+aceptación en tablet física.
+
 ### 2026-11-30 — Corrección de abonos desde Apartados
 
 El resumen económico abre el historial con «Editar abono». Los permisos
