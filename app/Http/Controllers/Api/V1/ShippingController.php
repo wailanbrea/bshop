@@ -304,6 +304,7 @@ class ShippingController extends Controller
                     'tracker_public_url' => $latest->tracker_public_url,
                     'label_url' => $latest->label_url,
                     'label_format' => $latest->label_format,
+                    'to_address' => $latest->to_address,
                     'purchased_at' => $latest->purchased_at?->toIso8601String(),
                 ] : null,
                 'customer' => $customer ? [
@@ -452,6 +453,7 @@ class ShippingController extends Controller
         $data = $request->validate([
             'order_id' => ['nullable', 'integer', 'min:1'],
             'customer_id' => ['nullable', 'integer', 'min:1'],
+            'one_time_address' => ['sometimes', 'boolean'],
             'to_address' => ['required', 'array'],
             'to_address.name' => ['required', 'string', 'max:120'],
             'to_address.street1' => ['required', 'string', 'max:160'],
@@ -492,11 +494,11 @@ class ShippingController extends Controller
         $fromAddress = $setting->default_from_address ?: $this->defaultFromAddress();
         $toAddress = [
             ...$data['to_address'],
-            'country' => $data['to_address']['country'] ?: 'US',
+            'country' => ($data['to_address']['country'] ?? null) ?: 'US',
         ];
 
         $customerAddressSaved = false;
-        if ($customer !== null) {
+        if ($customer !== null && ! ($data['one_time_address'] ?? false)) {
             $currentShipping = is_array($customer->shipping_address) ? $customer->shipping_address : [];
             $incomingShipping = [
                 'line1' => trim((string) ($toAddress['street1'] ?? '')),
@@ -508,7 +510,6 @@ class ShippingController extends Controller
             ];
 
             $dirty = false;
-            $hasExistingLine1 = trim((string) ($currentShipping['line1'] ?? '')) !== '';
             $mergedShipping = $currentShipping;
             foreach (['line1', 'line2', 'city', 'state', 'postal_code', 'country'] as $k) {
                 $curVal = trim((string) ($currentShipping[$k] ?? ''));
@@ -552,7 +553,7 @@ class ShippingController extends Controller
             if ($dirty) {
                 $customer->lock_version = ((int) $customer->lock_version) + 1;
                 $customer->save();
-                $customerAddressSaved = ! $hasExistingLine1 || true;
+                $customerAddressSaved = true;
             }
         }
 

@@ -5,6 +5,13 @@ del propietario. Los registros anteriores al apartado de conversión conservan
 la evidencia histórica; sus pruebas multiempresa no describen la versión actual.
 Consultar `ARQUITECTURA_VIGENTE.md` y el último registro antes de continuar.
 
+### 2026-12-02 — Dirección de envío para un solo pedido
+
+En Envíos se puede cotizar un destino alternativo sin modificar la ficha del
+cliente. El destino queda en el envío y se muestra en el historial. Verificación:
+`npm run build`, 9 pruebas de `BasketBoard` en SQLite `:memory:` y 12 pruebas
+de navegador en seis perfiles (`BSHOP_BROWSER_OFFLINE=1`).
+
 ### 2026-12-02 — Elementos visibles en la factura
 
 Configuración arranca con siete secciones plegadas y muestra una a la vez,

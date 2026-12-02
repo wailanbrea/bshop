@@ -227,6 +227,28 @@ class BasketBoardTest extends TestCase
         $this->assertDatabaseCount('orders', 2);
     }
 
+    public function test_a_one_time_shipping_destination_does_not_update_customer_details(): void
+    {
+        $id = $this->basket();
+        $this->edit($id, 0, '1')->assertOk();
+        $this->customer->forceFill(['shipping_address' => ['line1' => '10 Original Ave'], 'address' => null, 'phone' => null, 'email' => null])->save();
+        $original = $this->customer->fresh()->only(['shipping_address', 'address', 'phone', 'email', 'lock_version']);
+        DB::table('shipping_settings')->insert([
+            'store_id' => $this->store, 'mode' => 'test', 'test_api_key_encrypted' => Crypt::encryptString('fixture-key'),
+        ]);
+        Http::preventStrayRequests();
+        Http::fake(['https://api.easypost.com/v2/shipments' => Http::response(['id' => 'shp_alternate', 'rates' => []])]);
+        $destination = ['name' => 'Alternate recipient', 'street1' => '22 Alternate Ave', 'city' => 'Hartford', 'state' => 'CT', 'zip' => '06103', 'phone' => '+12025550123', 'email' => 'alternate@example.test'];
+
+        $this->postJson($this->root().'/shipping/quote', [
+            'order_id' => $id, 'one_time_address' => true, 'to_address' => $destination,
+            'parcel' => ['length' => 9, 'width' => 8, 'height' => 1, 'weight' => 16],
+        ])->assertCreated()->assertJsonPath('data.customer_address_saved', false)
+            ->assertJsonPath('data.shipment.to_address.street1', $destination['street1']);
+        $this->assertSame($original, $this->customer->fresh()->only(array_keys($original)));
+        Http::assertSent(fn ($request) => $request['shipment']['to_address']['zip'] === $destination['zip']);
+    }
+
     public function test_cancelled_baskets_are_excluded_from_shipping_orders_and_history(): void
     {
         $id = $this->basket();

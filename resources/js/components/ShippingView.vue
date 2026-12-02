@@ -72,6 +72,7 @@ type PendingOrder = {
         tracker_public_url: string | null;
         label_url: string | null;
         label_format: string;
+        to_address?: ShippingAddressForm | null;
         purchased_at: string | null;
     } | null;
     customer: {
@@ -185,6 +186,8 @@ const searchingCustomers = ref(false);
 let customerSearchTimer: ReturnType<typeof setTimeout> | undefined;
 const addressLinkResult = ref<{ url: string; whatsapp_url: string; customer_name: string } | null>(null);
 const generatingAddressLink = ref(false);
+const oneTimeAddress = ref(false);
+const originalAddress = ref<ShippingAddressForm | null>(null);
 const toAddress = ref<ShippingAddressForm>({
     name: '',
     street1: '',
@@ -370,6 +373,8 @@ function onCustomerQueryInput() {
 }
 
 function pickCustomerForShipping(customer: any) {
+    oneTimeAddress.value = false;
+    originalAddress.value = null;
     selectedCustomerId.value = customer.id;
     customerQuery.value = customer.full_name || '';
     customerResults.value = [];
@@ -425,6 +430,8 @@ async function requestAddressByWhatsApp() {
 }
 
 function selectPendingOrder(order: PendingOrder) {
+    oneTimeAddress.value = false;
+    originalAddress.value = null;
     selectedOrderId.value = order.id;
     selectedCustomerId.value = order.customer?.id ?? null;
     customerQuery.value = order.customer?.full_name || '';
@@ -451,7 +458,7 @@ function selectPendingOrder(order: PendingOrder) {
             label_url: order.latest_shipment.label_url,
             label_format: order.latest_shipment.label_format,
             refund_status: null,
-            to_address: order.customer?.shipping_address ?? null,
+            to_address: order.latest_shipment.to_address ?? order.customer?.shipping_address ?? null,
             purchased_at: order.latest_shipment.purchased_at,
             created_at: order.latest_shipment.purchased_at,
             customer: order.customer ? { id: order.customer.id, full_name: order.customer.full_name, phone: order.customer.phone } : null,
@@ -459,7 +466,9 @@ function selectPendingOrder(order: PendingOrder) {
         : null;
     error.value = '';
     notice.value = '';
-    if (order.customer) {
+    if (order.latest_shipment?.to_address) {
+        toAddress.value = { ...order.latest_shipment.to_address };
+    } else if (order.customer) {
         applyCustomerToAddress(order.customer);
     } else {
         toAddress.value = {
@@ -477,6 +486,8 @@ function selectPendingOrder(order: PendingOrder) {
 }
 
 function startManualShipment() {
+    oneTimeAddress.value = false;
+    originalAddress.value = null;
     selectedOrderId.value = null;
     selectedCustomerId.value = null;
     addressVerified.value = null;
@@ -667,6 +678,24 @@ async function verifyRecipientAddress() {
     }
 }
 
+function toggleOneTimeAddress() {
+    if (oneTimeAddress.value) {
+        originalAddress.value = { ...toAddress.value };
+        toAddress.value = { ...toAddress.value, street1: '', street2: '', city: '', state: '', zip: '' };
+        addressLinkResult.value = null;
+    } else if (originalAddress.value) {
+        toAddress.value = originalAddress.value;
+        originalAddress.value = null;
+    }
+    addressVerified.value = null;
+    addressWarnings.value = [];
+}
+
+watch(toAddress, () => {
+    quotedShipment.value = null;
+    quotedRates.value = [];
+}, { deep: true, flush: 'sync' });
+
 async function quoteRates() {
     if (!root.value || busy.value || (settings.value?.mode === 'production' && selectedExistingLabel.value)) return;
     busy.value = true;
@@ -676,10 +705,15 @@ async function quoteRates() {
     quotedRates.value = [];
     purchasedShipment.value = null;
     try {
+        const destination = { ...toAddress.value };
+        const orderId = selectedOrderId.value;
+        const customerId = selectedCustomerId.value;
+        const onlyThisOrder = oneTimeAddress.value;
         const res = (await api.post(`${root.value}/quote`, {
-            order_id: selectedOrderId.value,
-            customer_id: selectedCustomerId.value,
-            to_address: toAddress.value,
+            order_id: orderId,
+            customer_id: customerId,
+            one_time_address: onlyThisOrder,
+            to_address: destination,
             parcel: {
                 length: parcel.value.length,
                 width: parcel.value.width,
@@ -687,6 +721,8 @@ async function quoteRates() {
                 weight: totalParcelOz.value,
             },
         })).data.data;
+        if (selectedOrderId.value !== orderId || selectedCustomerId.value !== customerId
+            || oneTimeAddress.value !== onlyThisOrder || JSON.stringify(toAddress.value) !== JSON.stringify(destination)) return;
         quotedShipment.value = res.shipment;
         quotedRates.value = Array.isArray(res.rates) ? res.rates : [];
         if (!quotedRates.value.length) {
@@ -1027,7 +1063,7 @@ onMounted(async () => {
                             📋 Pegar dirección
                         </button>
                         <button
-                            v-if="selectedCustomerId"
+                            v-if="selectedCustomerId && !oneTimeAddress"
                             type="button"
                             class="button secondary"
                             :disabled="generatingAddressLink"
@@ -1040,6 +1076,11 @@ onMounted(async () => {
                         </button>
                     </div>
                 </div>
+                <label v-if="canCreate && selectedOrderId && !selectedExistingLabel" class="check-label ship-one-time-address">
+                    <input v-model="oneTimeAddress" type="checkbox" :disabled="busy || generatingAddressLink" @change="toggleOneTimeAddress" />
+                    Usar otra dirección solo para este pedido
+                </label>
+                <p v-if="oneTimeAddress" class="muted">Escribe o pega el destino. La dirección habitual de la clienta no cambiará.</p>
                 <div v-if="addressLinkResult" class="ship-addr-link-box">
                     <strong>Enlace de dirección listo para {{ addressLinkResult.customer_name }}</strong>
                     <div class="ship-actions-row">
@@ -1197,6 +1238,9 @@ onMounted(async () => {
                         {{ selectedHistoryShipment.carrier || '—' }} {{ selectedHistoryShipment.service || '' }}
                         <template v-if="selectedHistoryShipment.tracking_code"> · Número de rastreo: <strong>{{ selectedHistoryShipment.tracking_code }}</strong></template>
                     </p>
+                    <p v-if="selectedHistoryShipment.to_address?.street1" class="muted ship-history-meta">
+                        Destino de la etiqueta: {{ [selectedHistoryShipment.to_address.street1, selectedHistoryShipment.to_address.street2, selectedHistoryShipment.to_address.city, selectedHistoryShipment.to_address.state, selectedHistoryShipment.to_address.zip, selectedHistoryShipment.to_address.country].filter(Boolean).join(', ') }}
+                    </p>
                     <div class="ship-actions-row">
                         <a v-if="selectedHistoryShipment.label_url" :href="selectedHistoryShipment.label_url" target="_blank" rel="noopener noreferrer" class="button primary">Etiqueta 4×6</a>
                         <a v-if="selectedHistoryShipment.tracker_public_url" :href="selectedHistoryShipment.tracker_public_url" target="_blank" rel="noopener noreferrer" class="button secondary">Abrir rastreo</a>
@@ -1339,6 +1383,8 @@ onMounted(async () => {
 .ship-filter-pill.is-with-label.active, .ship-filter-pill.is-without-label.active { border-color: currentColor; }
 .ship-order-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 3px; }
 .ship-payment-filter { min-height: 48px; font-size: 1rem; }
+.ship-one-time-address { min-block-size: 48px; }
+.ship-one-time-address input { accent-color: #6435ed; }
 .ship-mini-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .ship-mini-pill.is-test { background: #f2ebff; color: #532ea8; }
 .ship-mini-pill.is-prod { background: #e8f8f0; color: #1c6b45; }

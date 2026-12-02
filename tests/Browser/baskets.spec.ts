@@ -113,6 +113,42 @@ test('shipping WhatsApp automation can be enabled and disabled', async ({page, b
     expect(saved).toEqual([true, false]);
 });
 
+test('a separate shipping destination is sent only for the selected order', async ({page, board: _state}) => {
+    await page.route('**/shipping/settings', route => route.fulfill({json: {data: {
+        mode: 'test', active_key_configured: true, label_format: 'PDF', label_size: '4x6', package_presets: [],
+    }}}));
+    await page.route('**/shipping/shipments**', route => route.fulfill({json: {data: []}}));
+    await page.route('**/shipping/pending-orders**', route => route.fulfill({json: {data: [
+        {id: 85, number: '85', shipping_stage: 'without_label', grand_total: '25.0000', currency: 'USD',
+            customer: {id: 1, full_name: 'María Demo', shipping_address: {street1: '10 Original Ave', street2: 'Apt 2', city: 'Hartford', state: 'CT', zip: '06103'}}},
+    ]}}));
+    await page.route('**/shipping/quote', route => route.fulfill({json: {data: {shipment: {id: 1, mode: 'test'}, rates: [
+        {id: 'rate_qa', carrier: 'USPS', service: 'Ground', rate: '5.00', currency: 'USD'},
+    ]}}}));
+
+    await page.goto('/app/envios');
+    await page.getByRole('button', {name: /#85.*María Demo/}).click();
+    const alternate = page.getByRole('checkbox', {name: 'Usar otra dirección solo para este pedido'});
+    const street = page.getByLabel('Calle y número (Street 1)', {exact: true});
+    await expect(street).toHaveValue('10 Original Ave');
+    await alternate.check();
+    await expect(street).toHaveValue('');
+    await expect(page.getByLabel('Apt / Unidad (Street 2)', {exact: true})).toHaveValue('');
+    await expect(page.getByRole('button', {name: 'Pedir dirección por WhatsApp'})).toHaveCount(0);
+    await street.fill('22 Alternate Ave');
+    await page.getByLabel('Ciudad', {exact: true}).fill('Hartford');
+    await page.getByLabel('Estado', {exact: true}).fill('CT');
+    await page.getByLabel('Código postal (ZIP)', {exact: true}).fill('06103');
+    const request = page.waitForRequest('**/shipping/quote');
+    await page.getByRole('button', {name: 'Cotizar tarifas en vivo'}).click();
+    expect((await request).postDataJSON()).toMatchObject({order_id: 85, one_time_address: true, to_address: {street1: '22 Alternate Ave'}});
+    const rates = page.getByRole('region', {name: 'Tarifas disponibles'});
+    await expect(rates).toBeVisible();
+    await alternate.uncheck();
+    await expect(street).toHaveValue('10 Original Ave');
+    await expect(rates).toHaveCount(0);
+});
+
 test('shipping label candidates show payment separately from the label', async ({page, board: _state}) => {
     await page.route('**/shipping/settings', route => route.fulfill({json: {data: {
         mode: 'production', active_key_configured: true, label_format: 'PDF', label_size: '4x6', package_presets: [],
