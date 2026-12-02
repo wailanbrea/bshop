@@ -5,6 +5,13 @@ del propietario. Los registros anteriores al apartado de conversión conservan
 la evidencia histórica; sus pruebas multiempresa no describen la versión actual.
 Consultar `ARQUITECTURA_VIGENTE.md` y el último registro antes de continuar.
 
+### 2026-12-02 — Apartados cancelados fuera de Envíos
+
+«Historial y rastreo» excluye los registros vinculados a pedidos cancelados.
+«Cotizar y comprar» ya los excluía. Los envíos manuales siguen visibles.
+Verificación: 20 pruebas en SQLite `:memory:`
+(`BasketBoard|ReservationExpiry|OrderReopen`).
+
 ### 2026-12-02 — Fecha de creación en Envíos
 
 Las tarjetas de cotización e historial muestran cuándo se creó el pedido

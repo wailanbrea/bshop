@@ -211,6 +211,28 @@ class BasketBoardTest extends TestCase
         $this->assertDatabaseCount('orders', 2);
     }
 
+    public function test_cancelled_baskets_are_excluded_from_shipping_orders_and_history(): void
+    {
+        $id = $this->basket();
+        $this->edit($id, 0, '1')->assertOk();
+        $root = $this->root().'/shipping';
+        $quote = Shipment::create([
+            'store_id' => $this->store, 'order_id' => $id, 'mode' => 'production',
+            'status' => 'quoted', 'easypost_shipment_id' => 'shp_cancelled_basket',
+        ]);
+        $manual = Shipment::create([
+            'store_id' => $this->store, 'mode' => 'production',
+            'status' => 'quoted', 'easypost_shipment_id' => 'shp_manual',
+        ]);
+        $this->getJson("$root/shipments?status=quoted")->assertOk()->assertJsonPath('meta.total', 2);
+
+        $this->postJson($this->root()."/sales/orders/$id/cancel", ['version' => 1, 'request_key' => (string) Str::uuid()])->assertOk();
+
+        $this->getJson("$root/pending-orders?filter=all")->assertOk()->assertJsonCount(0, 'data')->assertJsonPath('counts.all', 0);
+        $this->getJson("$root/shipments?status=quoted")->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $manual->id);
+        $this->assertDatabaseHas('shipments', ['id' => $quote->id, 'order_id' => $id]);
+    }
+
     public function test_shipping_orders_report_payment_and_invoice_separately_from_the_label(): void
     {
         $id = $this->basket();

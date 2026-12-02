@@ -359,6 +359,7 @@ class ShippingController extends Controller
             'events' => fn ($q) => $q->limit(25),
         ])
             ->where('store_id', $storeId)
+            ->whereDoesntHave('order', fn ($order) => $order->where('status', 'cancelled'))
             ->orderByDesc('id');
 
         if (in_array($status, ['quoted', 'purchasing', 'purchased', 'voided'], true)) {
