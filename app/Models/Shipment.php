@@ -65,6 +65,8 @@ class Shipment extends Model
         'rates_snapshot',
         'notes',
         'purchased_at',
+        'printed_at',
+        'print_count',
         'voided_at',
     ];
 
@@ -81,6 +83,8 @@ class Shipment extends Model
             'parcel' => 'array',
             'rates_snapshot' => 'array',
             'purchased_at' => 'immutable_datetime',
+            'printed_at' => 'immutable_datetime',
+            'print_count' => 'integer',
             'voided_at' => 'immutable_datetime',
         ];
     }

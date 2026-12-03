@@ -124,6 +124,8 @@ type ShipmentRecord = {
     refund_status: string | null;
     to_address: ShippingAddressForm | null;
     purchased_at: string | null;
+    printed_at?: string | null;
+    print_count?: number;
     created_at: string | null;
     customer?: { id: number; full_name: string; phone: string | null } | null;
     order?: { id: number; basket_number: string | null; grand_total: string; currency: string; created_at?: string | null } | null;
@@ -223,6 +225,7 @@ const selectedLabelIds = ref<number[]>([]);
 const printingBatch = ref(false);
 const historyDetail = ref<HTMLElement | null>(null);
 const historyStatus = ref('purchased');
+const historyPrintStatus = ref<'unprinted' | 'all'>('unprinted');
 const historyMode = ref('');
 const historyTracking = ref('');
 const historyCarrier = ref('');
@@ -231,7 +234,7 @@ const historyPage = ref(1);
 const historyLastPage = ref(1);
 
 const selectedHistoryShipment = computed(() => shipments.value.find(shipment => shipment.id === selectedHistoryId.value));
-const printableShipments = computed(() => shipments.value.filter(s => s.status === 'purchased' && Boolean(s.label_url)));
+const printableShipments = computed(() => shipments.value.filter(s => s.status === 'purchased' && Boolean(s.label_url) && !s.printed_at));
 
 function toggleLabelSelection(id: number) {
     const idx = selectedLabelIds.value.indexOf(id);
@@ -261,25 +264,25 @@ function escapeHtml(raw: string): string {
         .replace(/'/g, '&#39;');
 }
 
-async function printSelectedLabels() {
-    if (!root.value || !selectedLabelIds.value.length || printingBatch.value) return;
+async function printLabelIds(shipmentIds: number[], allowReprint = false) {
+    if (!root.value || !shipmentIds.length || printingBatch.value) return;
     error.value = '';
     notice.value = '';
     // Open window synchronously before await so Safari / iPadOS does not block the popup
     const printWin = window.open('', '_blank');
     if (!printWin) {
-        error.value = 'Tu navegador bloqueó la ventana de impresión. Permite las ventanas emergentes para imprimir todas las etiquetas a la vez.';
+        error.value = 'Tu navegador bloqueó la ventana de impresión. Permite las ventanas emergentes para imprimir etiquetas.';
         return;
     }
     printWin.document.open();
-    printWin.document.write('<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Preparando etiquetas…</title><style>body{font-family:system-ui,-apple-system,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;color:#2f2544;background:#faf8ff;}</style></head><body><p>Preparando ' + selectedLabelIds.value.length + ' etiquetas 4×6…</p></body></html>');
+    printWin.document.write('<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Preparando etiquetas…</title><style>body{font-family:system-ui,-apple-system,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;color:#2f2544;background:#faf8ff;}</style></head><body><p>Preparando ' + shipmentIds.length + ' etiqueta(s) 4×6…</p></body></html>');
     printWin.document.close();
 
     printingBatch.value = true;
     try {
         const res = await api.post(
             `${root.value}/batch-labels`,
-            { shipment_ids: selectedLabelIds.value },
+            { shipment_ids: shipmentIds, allow_reprint: allowReprint },
             { timeout: 90000 }
         );
         const labels = (res.data?.data?.labels || []) as Array<{
@@ -294,7 +297,9 @@ async function printSelectedLabels() {
         }>;
         if (!labels.length) {
             printWin.close();
-            error.value = 'No se encontraron etiquetas compradas para imprimir.';
+            error.value = allowReprint
+                ? 'No se encontró la etiqueta para reimprimir.'
+                : 'No hay etiquetas sin imprimir en la selección.';
             return;
         }
 
@@ -339,7 +344,7 @@ async function printSelectedLabels() {
 </head>
 <body>
   <div class="toolbar">
-    <span><strong>${labels.length}</strong> etiquetas 4×6 listas para imprimir</span>
+    <span><strong>${labels.length}</strong> etiqueta(s) 4×6 listas para imprimir</span>
     <button type="button" onclick="window.print()">Imprimir ahora</button>
   </div>
   ${pagesHtml}
@@ -364,12 +369,38 @@ async function printSelectedLabels() {
         printWin.document.open();
         printWin.document.write(docHtml);
         printWin.document.close();
-        notice.value = `Se prepararon ${labels.length} etiquetas 4×6 para impresión.`;
+        if (!allowReprint) {
+            selectedLabelIds.value = [];
+        }
+        notice.value = allowReprint
+            ? 'Etiqueta lista para reimpresión.'
+            : `Se prepararon ${labels.length} etiqueta(s) 4×6 y se marcaron como impresas.`;
+        await loadHistory(historyPage.value);
     } catch (e) {
         printWin.close();
         error.value = errorMessage(e);
     } finally {
         printingBatch.value = false;
+    }
+}
+
+async function printSelectedLabels() {
+    await printLabelIds(selectedLabelIds.value, false);
+}
+
+async function reprintShipment(shipment: ShipmentRecord) {
+    await printLabelIds([shipment.id], true);
+}
+
+async function markShipmentPrinted(shipment: ShipmentRecord) {
+    if (!root.value || shipment.status !== 'purchased') return;
+    try {
+        const res = await api.post(`${root.value}/shipments/${shipment.id}/mark-printed`);
+        shipment.printed_at = res.data?.data?.printed_at || new Date().toISOString();
+        shipment.print_count = res.data?.data?.print_count ?? ((shipment.print_count || 0) + 1);
+        selectedLabelIds.value = selectedLabelIds.value.filter(id => id !== shipment.id);
+    } catch {
+        // Non-blocking: label link already opened
     }
 }
 
@@ -737,6 +768,7 @@ async function loadHistory(targetPage = 1) {
         const res = await api.get(`${root.value}/shipments`, {
             params: {
                 status: historyStatus.value || undefined,
+                print_status: historyPrintStatus.value === 'unprinted' ? 'unprinted' : undefined,
                 mode: historyMode.value || undefined,
                 tracking_status: historyTracking.value || undefined,
                 carrier: historyCarrier.value || undefined,
@@ -1054,7 +1086,10 @@ async function copyText(val: string, label: string) {
 }
 
 watch([orderFilter, paymentFilter], () => loadPendingOrders());
-watch([historyStatus, historyMode, historyTracking, historyCarrier], () => loadHistory(1));
+watch([historyStatus, historyPrintStatus, historyMode, historyTracking, historyCarrier], () => {
+    selectedLabelIds.value = [];
+    loadHistory(1);
+});
 watch(() => props.store?.id, async () => {
     await loadSettings(true);
     await Promise.all([loadPendingOrders(), loadHistory(1)]);
@@ -1179,7 +1214,7 @@ onMounted(async () => {
                     </div>
                     <p>Tracking: <strong>{{ purchasedShipment.tracking_code }}</strong> · Costo: <strong class="ship-price">{{ amount(purchasedShipment.rate_amount || '0', purchasedShipment.currency) }}</strong></p>
                     <div class="ship-actions-row">
-                        <a v-if="purchasedShipment.label_url" :href="purchasedShipment.label_url" target="_blank" rel="noopener noreferrer" class="button primary">
+                        <a v-if="purchasedShipment.label_url" :href="purchasedShipment.label_url" target="_blank" rel="noopener noreferrer" class="button primary" @click="markShipmentPrinted(purchasedShipment)">
                             Imprimir / Descargar etiqueta 4×6
                         </a>
                         <a v-if="purchasedShipment.tracker_public_url" :href="purchasedShipment.tracker_public_url" target="_blank" rel="noopener noreferrer" class="button secondary">
@@ -1327,6 +1362,25 @@ onMounted(async () => {
 
         <!-- TAB 2: History & Tracking -->
         <section v-else-if="activeTab === 'history'" class="panel ship-history">
+            <div class="ship-order-filters" role="group" aria-label="Filtro de impresión de etiquetas">
+                <button
+                    type="button"
+                    class="ship-filter-pill"
+                    :class="{ active: historyPrintStatus === 'unprinted' }"
+                    @click="historyPrintStatus = 'unprinted'"
+                >
+                    Etiquetas sin imprimir
+                </button>
+                <button
+                    type="button"
+                    class="ship-filter-pill"
+                    :class="{ active: historyPrintStatus === 'all' }"
+                    @click="historyPrintStatus = 'all'"
+                >
+                    Todas
+                </button>
+            </div>
+
             <div class="ship-history-filters">
                 <input v-model="historySearch" type="search" placeholder="Buscar tracking, carrier o cliente…" @keyup.enter="loadHistory(1)" />
                 <select v-model="historyStatus">
@@ -1390,7 +1444,7 @@ onMounted(async () => {
                     >
                         <div class="ship-history-card-top">
                             <small>{{ shipment.mode === 'production' ? 'Producción' : 'Pruebas' }} · Etiqueta #{{ shipment.id }}</small>
-                            <label v-if="shipment.status === 'purchased' && shipment.label_url" class="ship-batch-check" @click.stop>
+                            <label v-if="shipment.status === 'purchased' && shipment.label_url && !shipment.printed_at" class="ship-batch-check" @click.stop>
                                 <input
                                     type="checkbox"
                                     :checked="selectedLabelIds.includes(shipment.id)"
@@ -1398,6 +1452,7 @@ onMounted(async () => {
                                 />
                                 <span>Imprimir</span>
                             </label>
+                            <span v-else-if="shipment.printed_at" class="ship-printed-tag">Impresa</span>
                         </div>
                         <strong class="basket-number">{{ shipmentReference(shipment) }}</strong>
                         <small v-if="shipment.order?.created_at" class="muted">
@@ -1422,6 +1477,7 @@ onMounted(async () => {
                             <h3 id="ship-history-detail-title" ref="historyDetail" tabindex="-1">Rastreo · {{ shipmentReference(selectedHistoryShipment) }}</h3>
                             <span class="ship-pill" :class="selectedHistoryShipment.mode === 'production' ? 'is-prod' : 'is-test'">{{ selectedHistoryShipment.mode === 'production' ? 'Producción' : 'Pruebas' }}</span>
                             <span class="ship-pill is-neutral">{{ shipmentStatus(selectedHistoryShipment) }}</span>
+                            <span v-if="selectedHistoryShipment.printed_at" class="ship-pill is-ok">Impresa · {{ formatDateTime(selectedHistoryShipment.printed_at) }}</span>
                         </div>
                         <strong v-if="selectedHistoryShipment.rate_amount" class="ship-price">{{ amount(selectedHistoryShipment.rate_amount, selectedHistoryShipment.currency) }}</strong>
                     </div>
@@ -1433,13 +1489,16 @@ onMounted(async () => {
                         Destino de la etiqueta: {{ [selectedHistoryShipment.to_address.street1, selectedHistoryShipment.to_address.street2, selectedHistoryShipment.to_address.city, selectedHistoryShipment.to_address.state, selectedHistoryShipment.to_address.zip, selectedHistoryShipment.to_address.country].filter(Boolean).join(', ') }}
                     </p>
                     <div class="ship-actions-row">
-                        <a v-if="selectedHistoryShipment.label_url" :href="selectedHistoryShipment.label_url" target="_blank" rel="noopener noreferrer" class="button primary">Etiqueta 4×6</a>
+                        <a v-if="selectedHistoryShipment.label_url && !selectedHistoryShipment.printed_at" :href="selectedHistoryShipment.label_url" target="_blank" rel="noopener noreferrer" class="button primary" @click="markShipmentPrinted(selectedHistoryShipment)">Etiqueta 4×6</a>
                         <a v-if="selectedHistoryShipment.tracker_public_url" :href="selectedHistoryShipment.tracker_public_url" target="_blank" rel="noopener noreferrer" class="button secondary">Abrir rastreo</a>
                         <button v-if="selectedHistoryShipment.tracking_code" type="button" class="button secondary" @click="copyText(selectedHistoryShipment.tracking_code, 'Rastreo')">Copiar rastreo</button>
                         <button v-if="selectedHistoryShipment.tracking_code" type="button" class="button secondary" @click="openWhatsAppTracking(selectedHistoryShipment)">WhatsApp</button>
                         <button v-if="selectedHistoryShipment.status === 'purchased' || selectedHistoryShipment.refund_status === 'submitted'" type="button" class="button secondary" :disabled="busy" @click="refreshTracking(selectedHistoryShipment)">Actualizar estado</button>
                         <button v-if="selectedHistoryShipment.status === 'purchasing' && canCreate" type="button" class="button secondary" :disabled="busy" @click="recoverLabel(selectedHistoryShipment)">Consultar compra</button>
                         <button v-if="selectedHistoryShipment.status === 'purchased' && selectedHistoryShipment.refund_status !== 'submitted' && canCreate" type="button" class="button secondary" :disabled="busy" @click="refundShipment(selectedHistoryShipment)">Reembolsar</button>
+                        <button v-if="selectedHistoryShipment.status === 'purchased' && selectedHistoryShipment.label_url && selectedHistoryShipment.printed_at" type="button" class="button secondary" :disabled="printingBatch" @click="reprintShipment(selectedHistoryShipment)">
+                            {{ printingBatch ? 'Preparando…' : '🖨 Reimprimir' }}
+                        </button>
                     </div>
                     <div class="ship-events-box">
                         <h4>Eventos de rastreo</h4>
@@ -1631,6 +1690,7 @@ onMounted(async () => {
 .ship-history-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
 .ship-batch-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 650; color: #532ea8; background: #f2ebff; padding: 3px 8px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
 .ship-batch-check input { margin: 0; accent-color: #6435ed; width: 15px; height: 15px; }
+.ship-printed-tag { display: inline-flex; align-items: center; font-size: 11px; font-weight: 700; color: #206b47; background: #eef9f3; border: 1px solid #c7ead8; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
 .ship-pagination { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
 .ship-empty { font-size: 13px; }
 @media (max-width: 900px) {

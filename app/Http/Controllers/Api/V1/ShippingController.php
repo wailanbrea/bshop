@@ -353,6 +353,7 @@ class ShippingController extends Controller
         $mode = $request->query('mode');
         $trackingStatus = trim((string) $request->query('tracking_status', ''));
         $carrier = trim((string) $request->query('carrier', ''));
+        $printStatus = trim((string) $request->query('print_status', ''));
         $q = trim((string) $request->query('q', ''));
 
         $query = Shipment::with([
@@ -380,6 +381,11 @@ class ShippingController extends Controller
         if ($carrier !== '') {
             $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $carrier).'%';
             $query->whereRaw("carrier LIKE ? ESCAPE '!'", [$pattern]);
+        }
+        if ($printStatus === 'unprinted') {
+            $query->whereNull('printed_at');
+        } elseif ($printStatus === 'printed') {
+            $query->whereNotNull('printed_at');
         }
         if ($q !== '') {
             $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q).'%';
@@ -852,22 +858,30 @@ class ShippingController extends Controller
         $data = $request->validate([
             'shipment_ids' => ['required', 'array', 'min:1', 'max:50'],
             'shipment_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'allow_reprint' => ['sometimes', 'boolean'],
         ]);
 
+        $allowReprint = (bool) ($data['allow_reprint'] ?? false);
         $storeId = $context->store()->id;
         $setting = $this->settingForStore($storeId);
         $testKey = $setting->test_api_key_encrypted ? Crypt::decryptString($setting->test_api_key_encrypted) : null;
         $prodKey = $setting->production_api_key_encrypted ? Crypt::decryptString($setting->production_api_key_encrypted) : null;
 
-        $shipments = Shipment::with(['customer:id,full_name', 'order:id,basket_number'])
+        $query = Shipment::with(['customer:id,full_name', 'order:id,basket_number'])
             ->where('store_id', $storeId)
             ->whereIn('id', $data['shipment_ids'])
             ->where('status', 'purchased')
             ->whereNotNull('label_url')
-            ->orderByDesc('id')
-            ->get();
+            ->orderByDesc('id');
+
+        if (! $allowReprint) {
+            $query->whereNull('printed_at');
+        }
+
+        $shipments = $query->get();
 
         $labels = [];
+        $now = now();
         foreach ($shipments as $s) {
             $labelUrl = (string) $s->label_url;
             $imageUrl = preg_match('/\.png(\?|$)/i', $labelUrl) ? $labelUrl : null;
@@ -883,18 +897,47 @@ class ShippingController extends Controller
                 }
             }
 
+            $s->forceFill([
+                'printed_at' => $now,
+                'print_count' => ((int) $s->print_count) + 1,
+            ])->save();
+
             $labels[] = [
                 'id' => $s->id,
                 'order_number' => $s->order?->basket_number ?: ($s->order_id ? (string) $s->order_id : null),
+                'customer_name' => $s->customer?->full_name ?: ($s->to_address['name'] ?? 'Destinatario'),
                 'recipient' => $s->customer?->full_name ?: ($s->to_address['name'] ?? 'Destinatario'),
                 'carrier' => $s->carrier,
                 'service' => $s->service,
                 'tracking_code' => $s->tracking_code,
                 'image_url' => $imageUrl,
                 'label_url' => $labelUrl,
+                'printed_at' => $s->printed_at?->toIso8601String(),
+                'print_count' => (int) $s->print_count,
             ];
         }
 
         return response()->json(['data' => ['labels' => $labels]]);
+    }
+
+    public function markPrinted(Request $request, StoreContext $context)
+    {
+        $storeId = $context->store()->id;
+        $shipment = Shipment::where('store_id', $storeId)
+            ->where('status', 'purchased')
+            ->findOrFail($request->route('shipment'));
+
+        $shipment->forceFill([
+            'printed_at' => now(),
+            'print_count' => ((int) $shipment->print_count) + 1,
+        ])->save();
+
+        return response()->json([
+            'data' => [
+                'id' => $shipment->id,
+                'printed_at' => $shipment->printed_at?->toIso8601String(),
+                'print_count' => (int) $shipment->print_count,
+            ],
+        ]);
     }
 }
