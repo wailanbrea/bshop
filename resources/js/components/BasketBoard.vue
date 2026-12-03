@@ -97,7 +97,6 @@ const bulkProgress = ref('');
 const bulkResults = ref<{ id: number; message: string }[]>([]);
 const bulkSelection = computed(() => Object.values(bulkItems.value));
 const canBulkSendInvoices = computed(() => props.permissions.includes('sales.create') && props.permissions.includes('invoices.view'));
-const canBulkPay = computed(() => props.permissions.includes('sales.create'));
 const bulkActions = computed(() => [
     ...(canBulkSendInvoices.value ? [
         { value: 'send_invoice', label: 'Enviar facturas por WhatsApp' },
@@ -841,8 +840,6 @@ onUnmounted(() => {
             </button>
             <template v-if="bulkMode">
                 <button type="button" class="button secondary" :disabled="locked || !cards.length" @click="cards.forEach(card => bulkItems[card.id] = card)">Seleccionar esta página</button>
-                <button v-if="canBulkPay" type="button" class="button primary" :disabled="locked || dirty || !bulkSelection.length" @click="openBulk($event, 'pay_full')">Marcar pagado ({{ bulkSelection.length }})</button>
-                <button v-if="canBulkSendInvoices" type="button" class="button primary" :disabled="locked || dirty || !bulkSelection.length" @click="openBulk($event, 'send_invoice')">Enviar facturas ({{ bulkSelection.length }})</button>
                 <button type="button" class="button primary" :disabled="locked || dirty || !bulkSelection.length" @click="openBulk($event)">Cambiar estado ({{ bulkSelection.length }})</button>
             </template>
         </div>
