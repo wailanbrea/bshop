@@ -846,4 +846,55 @@ class ShippingController extends Controller
             'events' => fn ($q) => $q->limit(25),
         ])]);
     }
+
+    public function batchLabels(Request $request, StoreContext $context, EasyPostClient $client)
+    {
+        $data = $request->validate([
+            'shipment_ids' => ['required', 'array', 'min:1', 'max:50'],
+            'shipment_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+        ]);
+
+        $storeId = $context->store()->id;
+        $setting = $this->settingForStore($storeId);
+        $testKey = $setting->test_api_key_encrypted ? Crypt::decryptString($setting->test_api_key_encrypted) : null;
+        $prodKey = $setting->production_api_key_encrypted ? Crypt::decryptString($setting->production_api_key_encrypted) : null;
+
+        $shipments = Shipment::with(['customer:id,full_name', 'order:id,basket_number'])
+            ->where('store_id', $storeId)
+            ->whereIn('id', $data['shipment_ids'])
+            ->where('status', 'purchased')
+            ->whereNotNull('label_url')
+            ->orderByDesc('id')
+            ->get();
+
+        $labels = [];
+        foreach ($shipments as $s) {
+            $labelUrl = (string) $s->label_url;
+            $imageUrl = preg_match('/\.png(\?|$)/i', $labelUrl) ? $labelUrl : null;
+
+            if ($imageUrl === null && $s->easypost_shipment_id) {
+                $apiKey = $s->mode === 'production' ? $prodKey : $testKey;
+                if ($apiKey) {
+                    try {
+                        $imageUrl = $client->getLabelPngUrl($apiKey, $s->easypost_shipment_id);
+                    } catch (\Throwable) {
+                        $imageUrl = null;
+                    }
+                }
+            }
+
+            $labels[] = [
+                'id' => $s->id,
+                'order_number' => $s->order?->basket_number ?: ($s->order_id ? (string) $s->order_id : null),
+                'recipient' => $s->customer?->full_name ?: ($s->to_address['name'] ?? 'Destinatario'),
+                'carrier' => $s->carrier,
+                'service' => $s->service,
+                'tracking_code' => $s->tracking_code,
+                'image_url' => $imageUrl,
+                'label_url' => $labelUrl,
+            ];
+        }
+
+        return response()->json(['data' => ['labels' => $labels]]);
+    }
 }

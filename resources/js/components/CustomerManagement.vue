@@ -10,7 +10,7 @@ import AppDialog from './AppDialog.vue';
 import AppIcon from './AppIcon.vue';
 import { amount } from '../catalog';
 import { notifyCustomerChanged } from '../lib/customerEvents';
-import { parseAddressText, readClipboardText } from '../lib/parseAddress';
+import { copyTextToClipboard, extractCleanPhone, parseAddressText, pasteCleanPhone, readClipboardText } from '../lib/parseAddress';
 import OrderRequestLinkManager from './OrderRequestLinkManager.vue';
 
 type Operation = {kind:'update'|'status'; customer:SalesCustomer; payload:Record<string,unknown> & {request_key:string}};
@@ -73,7 +73,7 @@ async function pasteCustomerData() {
     if (!text) return;
     const p = parseAddressText(text);
     if (p.name && !form.value.full_name.trim()) form.value.full_name = p.name;
-    if (p.phone) form.value.phone = p.phone;
+    if (p.phone) form.value.phone = extractCleanPhone(p.phone, '+1');
     if (p.email) form.value.email = p.email;
     if (p.formatted) form.value.address = p.formatted;
     shippingAddress.value = {
@@ -85,6 +85,24 @@ async function pasteCustomerData() {
         ...(p.postal_code ? { postal_code: p.postal_code } : {}),
         ...(p.country ? { country: p.country } : {}),
     };
+}
+async function pasteCustomerPhone() {
+    const cleaned = await pasteCleanPhone('+1');
+    if (cleaned) form.value.phone = cleaned;
+}
+function onCustomerPhonePaste(event: ClipboardEvent) {
+    const raw = event.clipboardData?.getData('text') || '';
+    if (!raw.trim()) return;
+    const cleaned = extractCleanPhone(raw, '+1');
+    if (cleaned && cleaned !== raw.trim()) {
+        event.preventDefault();
+        form.value.phone = cleaned;
+    }
+}
+async function copyCustomerPhone() {
+    if (!props.customer?.phone) return;
+    const ok = await copyTextToClipboard(props.customer.phone);
+    notice.value = ok ? `Teléfono copiado: ${props.customer.phone}` : 'No se pudo copiar el teléfono.';
 }
 function fill(customer:SalesCustomer) {
     target.value = {...customer};
@@ -197,7 +215,7 @@ onMounted(() => {
                     <p v-if="summary?.pending_returns" class="notice">Hay {{ summary.pending_returns }} recepciones de mercancía devuelta pendientes de ajuste económico. Los saldos originales están por conciliar.</p>
                     <div class="profile-section-heading"><h4>Datos de contacto</h4></div>
                     <dl class="profile-contact-grid">
-                        <div class="contact-item"><span class="contact-icon" aria-hidden="true"><AppIcon name="phone" :size="20" /></span><div><dt>Teléfono</dt><dd>{{ customer.phone || 'Sin teléfono' }}</dd></div></div>
+                        <div class="contact-item"><span class="contact-icon" aria-hidden="true"><AppIcon name="phone" :size="20" /></span><div class="contact-phone-box"><dt>Teléfono</dt><dd class="contact-phone-row"><span>{{ customer.phone || 'Sin teléfono' }}</span><button v-if="customer.phone" type="button" class="button secondary copy-mini-btn" @click="copyCustomerPhone">Copiar</button></dd></div></div>
                         <div class="contact-item"><span class="contact-icon" aria-hidden="true"><AppIcon name="mail" :size="20" /></span><div><dt>Correo electrónico</dt><dd>{{ customer.email || 'Sin correo' }}</dd></div></div>
                         <div class="contact-item contact-address"><span class="contact-icon" aria-hidden="true"><AppIcon name="pin" :size="20" /></span><div><dt>Dirección</dt><dd>{{ Object.values(customer.shipping_address ?? {}).filter(Boolean).join(', ') || customer.address || 'Sin dirección' }}</dd></div></div>
                     </dl>
@@ -249,7 +267,7 @@ onMounted(() => {
                 <template v-if="modal === 'update'">
                     <button type="button" class="button secondary full" @click="pasteCustomerData">📋 Pegar datos / dirección del portapapeles</button>
                     <label>Nombre completo<input v-model="form.full_name" required maxlength="180" autocomplete="name"></label>
-                    <label>Teléfono<input v-model="form.phone" type="tel" maxlength="40" autocomplete="tel"></label>
+                    <label>Teléfono<div class="inline-phone-field"><input v-model="form.phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+1..." @paste="onCustomerPhonePaste"><button type="button" class="button secondary copy-mini-btn" @click="pasteCustomerPhone">📋 Pegar</button></div></label>
                     <label>Correo electrónico<input v-model="form.email" type="email" maxlength="190" autocomplete="email"></label>
                     <label>Dirección<input v-model="form.address" maxlength="255" autocomplete="street-address"></label>
                     <CustomerShippingFields v-model:address="shippingAddress" v-model:contact="preferredContact" />
@@ -322,6 +340,11 @@ onMounted(() => {
 .contact-icon { display:flex; align-items:center; justify-content:center; background:#f5f2fb; color:#8a77ae; width:36px; height:36px; border-radius:10px; flex-shrink:0; }
 .contact-item dt { color:#776d84; font-size:12px; margin-bottom:4px; }
 .contact-item dd { margin:0; color:#3e384e; font-size:14px; line-height:1.55; overflow-wrap:anywhere; }
+.contact-phone-box { flex:1; }
+.contact-phone-row { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.inline-phone-field { display:flex; gap:8px; align-items:center; }
+.inline-phone-field input { flex:1; min-width:0; }
+.copy-mini-btn { min-height:34px; padding:4px 10px; font-size:12px; white-space:nowrap; flex-shrink:0; }
 .contact-address { grid-column:1 / -1; }
 .profile-notes { display:flex; gap:12px; padding:16px; background:#f8f7fb; border:1px solid #efedf5; border-radius:14px; }
 .profile-notes > div { min-width:0; }

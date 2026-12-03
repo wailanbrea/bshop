@@ -163,4 +163,15 @@ class EasyPostClient
 
         return $this->unwrap($response, 'No se pudo consultar el rastreo en EasyPost');
     }
+
+    public function getLabelPngUrl(string $apiKey, string $shipmentId): ?string
+    {
+        $response = $this->client($apiKey)->get('/shipments/'.rawurlencode($shipmentId).'/label', ['file_format' => 'PNG']);
+        if (! $response->successful()) {
+            return null;
+        }
+        $json = $response->json();
+
+        return $json['postage_label']['label_url'] ?? null;
+    }
 }

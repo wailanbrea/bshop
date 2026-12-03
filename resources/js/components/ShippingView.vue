@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api, errorMessage } from '../api';
 import { amount } from '../catalog';
-import { looksLikeFullAddress, parseAddressText, readClipboardText } from '../lib/parseAddress';
+import { extractCleanPhone, looksLikeFullAddress, parseAddressText, pasteCleanPhone, readClipboardText } from '../lib/parseAddress';
 import type { Business, Store } from '../types';
 
 type ShippingAddressForm = {
@@ -219,6 +219,8 @@ const purchasedShipment = ref<ShipmentRecord | null>(null);
 // History state
 const shipments = ref<ShipmentRecord[]>([]);
 const selectedHistoryId = ref<number | null>(null);
+const selectedLabelIds = ref<number[]>([]);
+const printingBatch = ref(false);
 const historyDetail = ref<HTMLElement | null>(null);
 const historyStatus = ref('purchased');
 const historyMode = ref('');
@@ -229,6 +231,165 @@ const historyPage = ref(1);
 const historyLastPage = ref(1);
 
 const selectedHistoryShipment = computed(() => shipments.value.find(shipment => shipment.id === selectedHistoryId.value));
+const printableShipments = computed(() => shipments.value.filter(s => s.status === 'purchased' && Boolean(s.label_url)));
+
+function toggleLabelSelection(id: number) {
+    const idx = selectedLabelIds.value.indexOf(id);
+    if (idx >= 0) {
+        selectedLabelIds.value.splice(idx, 1);
+    } else {
+        selectedLabelIds.value.push(id);
+    }
+}
+
+function selectAllPrintableLabels() {
+    const ids = printableShipments.value.map(s => s.id);
+    const merged = new Set([...selectedLabelIds.value, ...ids]);
+    selectedLabelIds.value = Array.from(merged);
+}
+
+function clearLabelSelection() {
+    selectedLabelIds.value = [];
+}
+
+function escapeHtml(raw: string): string {
+    return raw
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+async function printSelectedLabels() {
+    if (!root.value || !selectedLabelIds.value.length || printingBatch.value) return;
+    error.value = '';
+    notice.value = '';
+    // Open window synchronously before await so Safari / iPadOS does not block the popup
+    const printWin = window.open('', '_blank');
+    if (!printWin) {
+        error.value = 'Tu navegador bloqueó la ventana de impresión. Permite las ventanas emergentes para imprimir todas las etiquetas a la vez.';
+        return;
+    }
+    printWin.document.open();
+    printWin.document.write('<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Preparando etiquetas…</title><style>body{font-family:system-ui,-apple-system,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;color:#2f2544;background:#faf8ff;}</style></head><body><p>Preparando ' + selectedLabelIds.value.length + ' etiquetas 4×6…</p></body></html>');
+    printWin.document.close();
+
+    printingBatch.value = true;
+    try {
+        const res = await api.post(
+            `${root.value}/batch-labels`,
+            { shipment_ids: selectedLabelIds.value },
+            { timeout: 90000 }
+        );
+        const labels = (res.data?.data?.labels || []) as Array<{
+            id: number;
+            tracking_code: string | null;
+            carrier: string | null;
+            service: string | null;
+            customer_name: string | null;
+            order_number: string | null;
+            image_url: string | null;
+            label_url: string | null;
+        }>;
+        if (!labels.length) {
+            printWin.close();
+            error.value = 'No se encontraron etiquetas compradas para imprimir.';
+            return;
+        }
+
+        const pagesHtml = labels.map((lbl, idx) => {
+            const caption = [
+                lbl.order_number ? `Pedido #${lbl.order_number}` : `Etiqueta #${lbl.id}`,
+                lbl.customer_name,
+                lbl.tracking_code,
+            ].filter(Boolean).join(' · ');
+
+            if (lbl.image_url) {
+                return `<section class="label-page"><img src="${escapeHtml(lbl.image_url)}" alt="${escapeHtml(caption)}" loading="eager" /></section>`;
+            }
+            if (lbl.label_url) {
+                return `<section class="label-page fallback"><div><p><strong>${escapeHtml(caption)}</strong></p><p>Esta etiqueta no devolvió vista PNG directa.</p><p><a href="${escapeHtml(lbl.label_url)}" target="_blank" rel="noopener noreferrer">Abrir etiqueta #${idx + 1}</a></p></div></section>`;
+            }
+            return '';
+        }).join('');
+
+        const docHtml = `<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Etiquetas 4×6 (${labels.length})</title>
+  <style>
+    @page { size: 4in 6in; margin: 0; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: #f3f1f8; font-family: system-ui, -apple-system, sans-serif; }
+    .toolbar { position: sticky; top: 0; z-index: 10; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 16px; background: #1e1830; color: #fff; font-size: 14px; }
+    .toolbar button { padding: 8px 16px; border: 0; border-radius: 8px; background: #6435ed; color: #fff; font-weight: 700; cursor: pointer; font-size: 14px; }
+    .label-page { width: 4in; height: 6in; background: #fff; margin: 12px auto; page-break-after: always; break-after: page; display: flex; align-items: center; justify-content: center; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
+    .label-page:last-child { page-break-after: auto; break-after: auto; }
+    .label-page img { width: 4in; height: 6in; object-fit: contain; display: block; }
+    .fallback { padding: 20px; text-align: center; }
+    @media print {
+      html, body { background: #fff; }
+      .toolbar { display: none !important; }
+      .label-page { margin: 0; box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <span><strong>${labels.length}</strong> etiquetas 4×6 listas para imprimir</span>
+    <button type="button" onclick="window.print()">Imprimir ahora</button>
+  </div>
+  ${pagesHtml}
+  <script>
+    (function () {
+      var imgs = Array.prototype.slice.call(document.querySelectorAll('img'));
+      if (!imgs.length) return;
+      Promise.all(imgs.map(function (img) {
+        if (img.complete) return Promise.resolve();
+        return new Promise(function (resolve) {
+          img.addEventListener('load', resolve, { once: true });
+          img.addEventListener('error', resolve, { once: true });
+        });
+      })).then(function () {
+        setTimeout(function () { window.print(); }, 250);
+      });
+    })();
+  <\/script>
+</body>
+</html>`;
+
+        printWin.document.open();
+        printWin.document.write(docHtml);
+        printWin.document.close();
+        notice.value = `Se prepararon ${labels.length} etiquetas 4×6 para impresión.`;
+    } catch (e) {
+        printWin.close();
+        error.value = errorMessage(e);
+    } finally {
+        printingBatch.value = false;
+    }
+}
+
+async function pastePhoneInto(target: ShippingAddressForm) {
+    const cleaned = await pasteCleanPhone('+1');
+    if (cleaned) {
+        target.phone = cleaned;
+        notice.value = `Teléfono pegado: ${cleaned}`;
+    }
+}
+
+function onPhonePaste(event: ClipboardEvent, target: ShippingAddressForm) {
+    const raw = event.clipboardData?.getData('text') || '';
+    if (!raw.trim()) return;
+    const cleaned = extractCleanPhone(raw, '+1');
+    if (cleaned && cleaned !== raw.trim()) {
+        event.preventDefault();
+        target.phone = cleaned;
+    }
+}
 
 async function selectHistoryShipment(shipmentId: number) {
     selectedHistoryId.value = shipmentId;
@@ -1094,7 +1255,12 @@ onMounted(async () => {
 
                 <div class="ship-grid-2">
                     <label>Nombre destinatario<input v-model="toAddress.name" maxlength="120" required /></label>
-                    <label>Teléfono<input v-model="toAddress.phone" maxlength="40" /></label>
+                    <label>Teléfono
+                        <div class="ship-inline-copy">
+                            <input v-model="toAddress.phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+1..." @paste="onPhonePaste($event, toAddress)" />
+                            <button type="button" class="button secondary ship-paste-mini" @click="pastePhoneInto(toAddress)">📋 Pegar</button>
+                        </div>
+                    </label>
                     <label class="ship-span-2">Calle y número (Street 1)<input v-model="toAddress.street1" maxlength="160" required @paste="onToStreetPaste" /></label>
                     <label>Apt / Unidad (Street 2)<input v-model="toAddress.street2" maxlength="160" /></label>
                     <label>Ciudad<input v-model="toAddress.city" maxlength="120" required /></label>
@@ -1194,20 +1360,45 @@ onMounted(async () => {
                 <button type="button" class="button secondary" :disabled="loading" @click="loadHistory(1)">Buscar</button>
             </div>
 
+            <div v-if="printableShipments.length || selectedLabelIds.length" class="ship-batch-bar">
+                <button type="button" class="button secondary" :disabled="printingBatch || !printableShipments.length" @click="selectAllPrintableLabels">
+                    Seleccionar etiquetas de esta página ({{ printableShipments.length }})
+                </button>
+                <button v-if="selectedLabelIds.length" type="button" class="button secondary" :disabled="printingBatch" @click="clearLabelSelection">
+                    Limpiar selección
+                </button>
+                <button type="button" class="button primary" :disabled="printingBatch || !selectedLabelIds.length" @click="printSelectedLabels">
+                    {{ printingBatch ? 'Preparando etiquetas…' : `🖨 Imprimir etiquetas seleccionadas (${selectedLabelIds.length})` }}
+                </button>
+            </div>
+
             <p v-if="loading" class="muted">Cargando historial de envíos…</p>
             <p v-else-if="!shipments.length" class="muted">No hay envíos con estos filtros.</p>
             <div v-else class="basket-grid-container">
                 <section class="basket-grid" aria-label="Envíos del historial">
-                    <button
+                    <div
                         v-for="shipment in shipments"
                         :key="shipment.id"
-                        type="button"
                         class="basket-card ship-history-choice"
-                        :class="{ selected: shipment.id === selectedHistoryId }"
+                        :class="{ selected: shipment.id === selectedHistoryId || selectedLabelIds.includes(shipment.id) }"
+                        role="button"
+                        tabindex="0"
                         :aria-pressed="shipment.id === selectedHistoryId"
                         @click="selectHistoryShipment(shipment.id)"
+                        @keydown.enter.prevent="selectHistoryShipment(shipment.id)"
+                        @keydown.space.prevent="selectHistoryShipment(shipment.id)"
                     >
-                        <small>{{ shipment.mode === 'production' ? 'Producción' : 'Pruebas' }} · Etiqueta #{{ shipment.id }}</small>
+                        <div class="ship-history-card-top">
+                            <small>{{ shipment.mode === 'production' ? 'Producción' : 'Pruebas' }} · Etiqueta #{{ shipment.id }}</small>
+                            <label v-if="shipment.status === 'purchased' && shipment.label_url" class="ship-batch-check" @click.stop>
+                                <input
+                                    type="checkbox"
+                                    :checked="selectedLabelIds.includes(shipment.id)"
+                                    @change="toggleLabelSelection(shipment.id)"
+                                />
+                                <span>Imprimir</span>
+                            </label>
+                        </div>
                         <strong class="basket-number">{{ shipmentReference(shipment) }}</strong>
                         <small v-if="shipment.order?.created_at" class="muted">
                             Pedido creado: <time :datetime="shipment.order.created_at">{{ formatDateTime(shipment.order.created_at) }}</time>
@@ -1216,7 +1407,7 @@ onMounted(async () => {
                         <span v-if="shipment.carrier">{{ shipment.carrier }} {{ shipment.service }}</span>
                         <span class="basket-flags"><span>{{ shipmentStatus(shipment) }}</span></span>
                         <span v-if="shipment.id === selectedHistoryId" class="basket-selection" aria-hidden="true">✓</span>
-                    </button>
+                    </div>
                 </section>
             </div>
             <div v-if="historyLastPage > 1" class="ship-pagination">
@@ -1324,7 +1515,12 @@ onMounted(async () => {
                 <label>Estado<input v-model="settingsForm.default_from_address.state" maxlength="60" /></label>
                 <label>Código postal<input v-model="settingsForm.default_from_address.zip" maxlength="30" /></label>
                 <label>País<input v-model="settingsForm.default_from_address.country" maxlength="10" /></label>
-                <label>Teléfono<input v-model="settingsForm.default_from_address.phone" maxlength="40" /></label>
+                <label>Teléfono
+                    <div class="ship-inline-copy">
+                        <input v-model="settingsForm.default_from_address.phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+1..." @paste="onPhonePaste($event, settingsForm.default_from_address)" />
+                        <button type="button" class="button secondary ship-paste-mini" @click="pastePhoneInto(settingsForm.default_from_address)">📋 Pegar</button>
+                    </div>
+                </label>
             </div>
 
             <div class="ship-col-head">
@@ -1430,6 +1626,11 @@ onMounted(async () => {
 .ship-timeline-msg { margin: 0; font-size: 13px; color: #2f2544; }
 .ship-inline-copy { display: flex; gap: 8px; }
 .ship-inline-copy input { flex: 1; min-width: 0; }
+.ship-paste-mini { white-space: nowrap; flex-shrink: 0; padding-inline: 10px; }
+.ship-batch-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px; background: #faf8ff; border: 1px solid #e6dff6; }
+.ship-history-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.ship-batch-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 650; color: #532ea8; background: #f2ebff; padding: 3px 8px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+.ship-batch-check input { margin: 0; accent-color: #6435ed; width: 15px; height: 15px; }
 .ship-pagination { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
 .ship-empty { font-size: 13px; }
 @media (max-width: 900px) {

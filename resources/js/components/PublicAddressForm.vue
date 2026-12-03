@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue';
 import axios from 'axios';
 import { api, errorMessage } from '../api';
-import { looksLikeFullAddress, parseAddressText, readClipboardText } from '../lib/parseAddress';
+import { extractCleanPhone, looksLikeFullAddress, parseAddressText, pasteCleanPhone, readClipboardText } from '../lib/parseAddress';
 
 const props = defineProps<{ token: string }>();
 
@@ -69,6 +69,21 @@ async function pastePublicAddress() {
     const text = await readClipboardText();
     if (!text) return;
     applyParsedPublic(text);
+}
+
+async function pastePublicPhone() {
+    const cleaned = await pasteCleanPhone('+1');
+    if (cleaned) form.value.phone = cleaned;
+}
+
+function onPublicPhonePaste(event: ClipboardEvent) {
+    const raw = event.clipboardData?.getData('text') || '';
+    if (!raw.trim()) return;
+    const cleaned = extractCleanPhone(raw, '+1');
+    if (cleaned && cleaned !== raw.trim()) {
+        event.preventDefault();
+        form.value.phone = cleaned;
+    }
 }
 
 function onPublicLine1Paste(event: ClipboardEvent) {
@@ -149,7 +164,10 @@ onMounted(load);
                 <div class="pub-addr-row">
                     <label>
                         Teléfono (opcional)
-                        <input v-model="form.phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+1..." />
+                        <div class="pub-phone-row">
+                            <input v-model="form.phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+1..." @paste="onPublicPhonePaste" />
+                            <button type="button" class="pub-paste-mini" @click="pastePublicPhone">📋 Pegar</button>
+                        </div>
                     </label>
                     <label>
                         Correo electrónico (opcional)
@@ -173,6 +191,9 @@ onMounted(load);
 .pub-addr-form { display: grid; gap: 12px; }
 .pub-addr-form label { display: grid; gap: 5px; margin: 0; font-size: 13.5px; color: #463a61; }
 .pub-addr-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pub-phone-row { display: flex; gap: 6px; align-items: center; }
+.pub-phone-row input { flex: 1; min-width: 0; }
+.pub-paste-mini { padding: 8px 10px; border-radius: 10px; border: 1px solid #d7c7fb; background: #faf8ff; color: #4a2da8; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
 .pub-addr-done { display: grid; gap: 12px; }
 .pub-addr-summary { padding: 14px; border-radius: 12px; background: #faf8ff; border: 1px solid #e4dbf7; margin: 0; line-height: 1.5; }
 @media (max-width: 520px) {

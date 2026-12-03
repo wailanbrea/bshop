@@ -184,8 +184,9 @@ Route::middleware(['auth:sanctum', 'active', 'auth.session'])->group(function ()
                 Route::post('shipments/{shipment}/buy', [ShippingController::class, 'buy'])->whereNumber('shipment')->middleware('can:sales.create');
                 Route::post('shipments/{shipment}/refund', [ShippingController::class, 'refund'])->whereNumber('shipment')->middleware('can:sales.create');
                 Route::post('shipments/{shipment}/refresh-tracking', [ShippingController::class, 'refreshTracking'])->whereNumber('shipment')->middleware('can:sales.view');
+                Route::post('batch-labels', [ShippingController::class, 'batchLabels'])->middleware('can:sales.view');
             });
-            Route::post('invoices/{invoice}/whatsapp', [WhatsAppInvoiceController::class, 'send'])->whereNumber('invoice')->middleware(['can:invoices.view', 'can:sales.create', 'throttle:10,1']);
+            Route::post('invoices/{invoice}/whatsapp', [WhatsAppInvoiceController::class, 'send'])->whereNumber('invoice')->middleware(['can:invoices.view', 'can:sales.create', 'throttle:60,1']);
             Route::get('whatsapp/automations', [WhatsAppAutomationController::class, 'show'])->middleware('can:sales.view');
             Route::patch('whatsapp/automations', [WhatsAppAutomationController::class, 'update'])->middleware('can:business.manage');
             Route::get('whatsapp/templates/status', [WhatsAppAutomationController::class, 'templatesStatus'])->middleware('can:sales.view');

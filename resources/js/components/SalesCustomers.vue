@@ -9,7 +9,7 @@ import type { ShippingAddress } from '../sales';
 import AppDialog from './AppDialog.vue';
 import CustomerContactImportModal from './CustomerContactImportModal.vue';
 import { readPending, savePending, clearPending } from '../lib/pendingRequests';
-import { parseAddressText, readClipboardText } from '../lib/parseAddress';
+import { extractCleanPhone, parseAddressText, pasteCleanPhone, readClipboardText } from '../lib/parseAddress';
 
 const shippingAddress = ref<ShippingAddress>({});
 const preferredContact = ref<SalesCustomer['preferred_contact']>(null);
@@ -50,7 +50,7 @@ async function pasteNewCustomerData() {
     if (!text) return;
     const p = parseAddressText(text);
     if (p.name) fullName.value = p.name;
-    if (p.phone) phone.value = p.phone;
+    if (p.phone) phone.value = extractCleanPhone(p.phone, '+1');
     if (p.email) email.value = p.email;
     if (p.formatted) address.value = p.formatted;
     shippingAddress.value = {
@@ -62,6 +62,19 @@ async function pasteNewCustomerData() {
         ...(p.postal_code ? { postal_code: p.postal_code } : {}),
         ...(p.country ? { country: p.country } : {}),
     };
+}
+async function pasteNewCustomerPhone() {
+    const cleaned = await pasteCleanPhone('+1');
+    if (cleaned) phone.value = cleaned;
+}
+function onNewCustomerPhonePaste(event: ClipboardEvent) {
+    const raw = event.clipboardData?.getData('text') || '';
+    if (!raw.trim()) return;
+    const cleaned = extractCleanPhone(raw, '+1');
+    if (cleaned && cleaned !== raw.trim()) {
+        event.preventDefault();
+        phone.value = cleaned;
+    }
 }
 function newCustomer(event: Event) { shippingAddress.value = {}; preferredContact.value = null; opener.value = event.currentTarget as HTMLElement; open.value = true; fullName.value = ''; phone.value = ''; email.value = ''; address.value = ''; notes.value = ''; pending.value = null; error.value = ''; }
 async function create() {
@@ -153,7 +166,7 @@ onUnmounted(() => { window.removeEventListener('bshop:customer-changed',customer
     </section>
     <CustomerContactImportModal :open="importOpen" :root="root" :opener="importOpener" @close="importOpen = false" @imported="() => load(1)" />
     <AppDialog :open="open" title="Nuevo cliente" :busy="busy || !!pending" :return-focus="opener" @close="open = false">
-        <p v-if="error" class="notice error" role="alert">{{ error }}</p><form :id="formId" @submit.prevent="create"><fieldset class="form-fields" :disabled="busy || !!pending"><button type="button" class="button secondary full" @click="pasteNewCustomerData">📋 Pegar datos / dirección del portapapeles</button><label>Nombre completo<input v-model="fullName" required maxlength="180" autocomplete="name"></label><label>Teléfono<input v-model="phone" type="tel" maxlength="40" autocomplete="tel"></label><label>Correo electrónico<input v-model="email" type="email" maxlength="190" autocomplete="email"></label><label>Dirección<input v-model="address" maxlength="255" autocomplete="street-address"></label><CustomerShippingFields v-model:address="shippingAddress" v-model:contact="preferredContact" /><label>Notas del cliente<textarea v-model="notes" rows="3" maxlength="4000"></textarea></label></fieldset></form>
+        <p v-if="error" class="notice error" role="alert">{{ error }}</p><form :id="formId" @submit.prevent="create"><fieldset class="form-fields" :disabled="busy || !!pending"><button type="button" class="button secondary full" @click="pasteNewCustomerData">📋 Pegar datos / dirección del portapapeles</button><label>Nombre completo<input v-model="fullName" required maxlength="180" autocomplete="name"></label><label>Teléfono<div class="inline-phone-field"><input v-model="phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+1..." @paste="onNewCustomerPhonePaste"><button type="button" class="button secondary phone-paste-btn" @click="pasteNewCustomerPhone">📋 Pegar</button></div></label><label>Correo electrónico<input v-model="email" type="email" maxlength="190" autocomplete="email"></label><label>Dirección<input v-model="address" maxlength="255" autocomplete="street-address"></label><CustomerShippingFields v-model:address="shippingAddress" v-model:contact="preferredContact" /><label>Notas del cliente<textarea v-model="notes" rows="3" maxlength="4000"></textarea></label></fieldset></form>
         <template #footer><button class="button secondary" :disabled="busy || !!pending" @click="open = false">Cancelar</button><button class="button primary" type="submit" :form="formId" :disabled="busy">{{ pending ? 'Reintentar alta' : 'Crear y seleccionar' }}</button></template>
     </AppDialog>
 </template>
@@ -185,6 +198,9 @@ onUnmounted(() => { window.removeEventListener('bshop:customer-changed',customer
 .directory-name { min-height:36px; border:0; background:transparent; color:#45219c; font:inherit; font-weight:650; text-align:left; padding:0; }
 .directory-purchase-badge { display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:650; background:#f2eefb; border:1px solid #dfd5f6; color:#5b3da8; white-space:nowrap; }
 .directory-phone { white-space:nowrap; }
+.inline-phone-field { display:flex; gap:8px; align-items:center; }
+.inline-phone-field input { flex:1; min-width:0; }
+.phone-paste-btn { min-height:36px; padding:4px 10px; font-size:12px; white-space:nowrap; flex-shrink:0; }
 .directory-status-cell { white-space:nowrap; }
 .directory-status { display:inline-flex; align-items:center; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; background:#f0faf5; border:1px solid #cfebdf; color:#27734e; white-space:nowrap; }
 .directory-status.is-archived { background:#f5f1f3; border-color:#e6dde2; color:#7b6570; }

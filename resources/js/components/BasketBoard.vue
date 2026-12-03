@@ -8,6 +8,7 @@ import type { SalesCustomer, SalesProduct, SalesVariant, SavedOrder } from '../s
 import { decimal, units } from '../sales';
 import { fromOrder, editable, type BasketCardData, type BasketDraft, type BasketQuote } from '../baskets';
 import { readPending, savePending, clearPending } from '../lib/pendingRequests';
+import { extractCleanPhone, pasteCleanPhone } from '../lib/parseAddress';
 import BasketGrid from './BasketGrid.vue';
 import BasketDetailPanel from './BasketDetailPanel.vue';
 import BasketWhatsAppDispatch from './BasketWhatsAppDispatch.vue';
@@ -92,9 +93,14 @@ const reopenReason = ref('');
 const bulkMode = ref(false);
 const bulkItems = ref<Record<number, BasketCardData>>({});
 const bulkAction = ref('');
+const bulkProgress = ref('');
 const bulkResults = ref<{ id: number; message: string }[]>([]);
 const bulkSelection = computed(() => Object.values(bulkItems.value));
+const canBulkSendInvoices = computed(() => props.permissions.includes('sales.create') && props.permissions.includes('invoices.view'));
 const bulkActions = computed(() => [
+    ...(canBulkSendInvoices.value ? [
+        { value: 'send_invoice', label: 'Enviar facturas por WhatsApp' },
+    ] : []),
     ...(props.permissions.includes('sales.create') ? [
         { value: 'invoice', label: 'Facturar' },
         { value: 'deliver', label: 'Registrar entrega física' },
@@ -113,12 +119,28 @@ function toggleBulk(id: number) {
     if (card) bulkItems.value[id] = card;
 }
 
-function openBulk(event: Event) {
+function openBulk(event: Event, presetAction = '') {
     opener.value = event.currentTarget as HTMLElement;
-    bulkAction.value = '';
+    bulkAction.value = presetAction;
+    bulkProgress.value = '';
     bulkResults.value = [];
     error.value = '';
     modal.value = 'bulk';
+}
+
+async function pasteContactPhone() {
+    const cleaned = await pasteCleanPhone('+1');
+    if (cleaned) contact.value.phone = cleaned;
+}
+
+function onContactPhonePaste(event: ClipboardEvent) {
+    const raw = event.clipboardData?.getData('text') || '';
+    if (!raw.trim()) return;
+    const cleaned = extractCleanPhone(raw, '+1');
+    if (cleaned && cleaned !== raw.trim()) {
+        event.preventDefault();
+        contact.value.phone = cleaned;
+    }
 }
 
 async function applyBulk() {
@@ -127,10 +149,40 @@ async function applyBulk() {
     const items = bulkSelection.value;
     const storeRoot = root.value;
     busy.value = true;
+    bulkProgress.value = '';
     bulkResults.value = [];
     let applied = 0;
     try {
-        for (const item of items) {
+        for (let idx = 0; idx < items.length; idx++) {
+            const item = items[idx];
+            if (action === 'send_invoice') {
+                bulkProgress.value = `Procesando ${idx + 1} de ${items.length}: #${item.number} (${item.customer_name})…`;
+                try {
+                    let invoiceId = item.invoice_id ?? null;
+                    if (!invoiceId) {
+                        const invRes = await api.post(`${storeRoot}/sales/orders/${item.id}/invoice`, {
+                            request_key: crypto.randomUUID(),
+                            version: item.version,
+                        });
+                        invoiceId = invRes.data?.data?.order?.invoice?.id ?? invRes.data?.data?.invoice?.id ?? null;
+                    }
+                    if (!invoiceId) {
+                        throw new Error('No se pudo obtener el identificador de la factura.');
+                    }
+                    await api.post(
+                        `${storeRoot}/invoices/${invoiceId}/whatsapp`,
+                        { request_key: crypto.randomUUID() },
+                        { timeout: 90000 }
+                    );
+                    delete bulkItems.value[item.id];
+                    applied++;
+                } catch (failure) {
+                    const message = axios.isAxiosError(failure) && typeof failure.response?.data?.message === 'string'
+                        ? failure.response.data.message : errorMessage(failure);
+                    bulkResults.value.push({ id: item.id, message: `#${item.number} (${item.customer_name}): ${message}` });
+                }
+                continue;
+            }
             const path = action === 'dispatch' ? `baskets/${item.id}/dispatch` : `sales/orders/${item.id}/${action}`;
             try {
                 await api.post(`${storeRoot}/${path}`, { request_key: crypto.randomUUID(), version: item.version });
@@ -142,7 +194,11 @@ async function applyBulk() {
                 bulkResults.value.push({ id: item.id, message: `#${item.number}: ${message}` });
             }
         }
-        if (applied) notice.value = `${applied} de ${items.length} apartados actualizados.`;
+        if (applied) {
+            notice.value = action === 'send_invoice'
+                ? `${applied} de ${items.length} facturas enviadas por WhatsApp.`
+                : `${applied} de ${items.length} apartados actualizados.`;
+        }
         if (bulkResults.value.length === 0) modal.value = '';
         if (selectedId.value && items.some(item => item.id === selectedId.value)) {
             selectedId.value = null;
@@ -151,6 +207,7 @@ async function applyBulk() {
         }
         await load(page.value);
     } finally {
+        bulkProgress.value = '';
         busy.value = false;
     }
 }
@@ -756,7 +813,8 @@ onUnmounted(() => {
             </button>
             <template v-if="bulkMode">
                 <button type="button" class="button secondary" :disabled="locked || !cards.length" @click="cards.forEach(card => bulkItems[card.id] = card)">Seleccionar esta página</button>
-                <button type="button" class="button primary" :disabled="locked || dirty || !bulkSelection.length" @click="openBulk">Cambiar estado ({{ bulkSelection.length }})</button>
+                <button v-if="canBulkSendInvoices" type="button" class="button primary" :disabled="locked || dirty || !bulkSelection.length" @click="openBulk($event, 'send_invoice')">Enviar facturas ({{ bulkSelection.length }})</button>
+                <button type="button" class="button primary" :disabled="locked || dirty || !bulkSelection.length" @click="openBulk($event)">Cambiar estado ({{ bulkSelection.length }})</button>
             </template>
         </div>
         <BasketGrid :baskets="cards" :selected-id="selectedId" :busy="locked" :columns="gridView" :multiple="bulkMode" :checked-ids="bulkSelection.map(item => item.id)" @select="bulkMode ? toggleBulk($event) : select($event)" />
@@ -891,6 +949,8 @@ onUnmounted(() => {
                         <option v-for="action in bulkActions" :key="action.value" :value="action.value">{{ action.label }}</option>
                     </select>
                 </label>
+                <p v-if="bulkProgress" class="notice" role="status">{{ bulkProgress }}</p>
+                <p v-if="bulkAction === 'send_invoice'">Se enviarán por WhatsApp las facturas de los apartados seleccionados. Si algún apartado aún no tiene factura, se facturará automáticamente antes de enviarla.</p>
                 <p v-if="bulkAction === 'dispatch'">Confirma que los paquetes seleccionados ya fueron despachados.</p>
                 <p v-if="bulkAction === 'cancel'">Se liberará el inventario de los apartados que se puedan cancelar.</p>
                 <p v-if="bulkAction === 'invoice'">Se generarán las facturas sin enviarlas por WhatsApp.</p>
@@ -898,7 +958,7 @@ onUnmounted(() => {
             <fieldset class="form-fields" :disabled="busy || !!pending">
                 <template v-if="modal === 'customer'"
                     ><label>Nombre del cliente<input v-model="contact.full_name" required maxlength="180" /></label
-                    ><label>Teléfono del cliente<input v-model="contact.phone" type="tel" maxlength="40" /></label
+                    ><label>Teléfono del cliente<span class="basket-phone-paste"><input v-model="contact.phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+1..." @paste="onContactPhonePaste" /><button type="button" class="button secondary" @click="pasteContactPhone">📋 Pegar</button></span></label
                     ><label>Correo del cliente<input v-model="contact.email" type="email" maxlength="190" /></label
                     ><label>Dirección del cliente<input v-model="contact.address" maxlength="255" /></label
                     ><label
@@ -1072,5 +1132,18 @@ onUnmounted(() => {
     font-size: 0.8rem;
     min-height: 36px;
     cursor: pointer;
+}
+.basket-phone-paste {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+.basket-phone-paste input {
+    flex: 1;
+    min-width: 0;
+}
+.basket-phone-paste button {
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 </style>

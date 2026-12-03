@@ -21,7 +21,7 @@ const CA_PROVINCES = new Set(['AB','BC','MB','NB','NL','NS','NT','NU','ON','PE',
 
 const APT_REGEX = /\b(?:apt|apartment|unit|ste|suite|fl|floor|bldg|building|lot|lote|bsmt|basement|ph|room|rm|#)\s*[a-z0-9\-]+$/i;
 
-export async function readClipboardText(): Promise<string | null> {
+export async function readClipboardText(promptLabel = 'Pega aquí la dirección o datos del cliente:'): Promise<string | null> {
     if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
         try {
             const text = await navigator.clipboard.readText();
@@ -30,8 +30,85 @@ export async function readClipboardText(): Promise<string | null> {
             // Permission denied or Safari/iPadOS gesture restriction — fall back to prompt below
         }
     }
-    const manual = window.prompt('Pega aquí la dirección o datos del cliente:');
+    const manual = window.prompt(promptLabel);
     return manual && manual.trim() ? manual : null;
+}
+
+export function extractCleanPhone(raw: string, defaultCountry = '+1'): string {
+    const text = raw.trim();
+    if (!text) return '';
+
+    // 1. Look for explicit international +... phone sequence first
+    const intlMatch = text.match(/\+\d[\d\s().-]{7,18}\d/);
+    if (intlMatch) {
+        const digits = intlMatch[0].replace(/\D+/g, '');
+        if (digits.length >= 8 && digits.length <= 15) {
+            return `+${digits}`;
+        }
+    }
+
+    // 2. Look for a phone-like sequence of 10-15 digits
+    const seqMatches = text.matchAll(/(?:\(\d|\d)[\d\s().-]{8,18}\d/g);
+    for (const m of seqMatches) {
+        const digits = m[0].replace(/\D+/g, '');
+        if (digits.length === 10 && defaultCountry) {
+            return `${defaultCountry}${digits}`;
+        }
+        if (digits.length === 11 && digits.startsWith('1') && defaultCountry === '+1') {
+            return `+${digits}`;
+        }
+        if (digits.length >= 10 && digits.length <= 15) {
+            return `+${digits}`;
+        }
+    }
+
+    // 3. Fallback: strip all non-digits if total length is a plausible phone number
+    const allDigits = text.replace(/\D+/g, '');
+    if (allDigits.length === 10 && defaultCountry) {
+        return `${defaultCountry}${allDigits}`;
+    }
+    if (allDigits.length === 11 && allDigits.startsWith('1') && defaultCountry === '+1') {
+        return `+${allDigits}`;
+    }
+    if (allDigits.length >= 7 && allDigits.length <= 15) {
+        return text.startsWith('+') ? `+${allDigits}` : allDigits;
+    }
+
+    return text;
+}
+
+export async function pasteCleanPhone(defaultCountry = '+1'): Promise<string | null> {
+    const raw = await readClipboardText('Pega aquí el número de teléfono:');
+    if (!raw) return null;
+    const cleaned = extractCleanPhone(raw, defaultCountry);
+    return cleaned || null;
+}
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+    const value = text.trim();
+    if (!value) return false;
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+            await navigator.clipboard.writeText(value);
+            return true;
+        } catch {
+            // fallback below
+        }
+    }
+    try {
+        const textarea = document.createElement('textarea');
+        textarea.value = value;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        return ok;
+    } catch {
+        return false;
+    }
 }
 
 export function looksLikeFullAddress(raw: string): boolean {
