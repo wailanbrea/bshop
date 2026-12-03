@@ -97,11 +97,13 @@ const bulkProgress = ref('');
 const bulkResults = ref<{ id: number; message: string }[]>([]);
 const bulkSelection = computed(() => Object.values(bulkItems.value));
 const canBulkSendInvoices = computed(() => props.permissions.includes('sales.create') && props.permissions.includes('invoices.view'));
+const canBulkPay = computed(() => props.permissions.includes('sales.create'));
 const bulkActions = computed(() => [
     ...(canBulkSendInvoices.value ? [
         { value: 'send_invoice', label: 'Enviar facturas por WhatsApp' },
     ] : []),
     ...(props.permissions.includes('sales.create') ? [
+        { value: 'pay_full', label: 'Marcar como pagado' },
         { value: 'invoice', label: 'Facturar' },
         { value: 'deliver', label: 'Registrar entrega física' },
         { value: 'dispatch', label: 'Marcar enviado' },
@@ -183,6 +185,30 @@ async function applyBulk() {
                 }
                 continue;
             }
+            if (action === 'pay_full') {
+                const pendingNum = Number(item.pending || 0);
+                if (item.paid || pendingNum <= 0) {
+                    bulkResults.value.push({ id: item.id, message: `#${item.number} (${item.customer_name}): Ya estaba pagado.` });
+                    delete bulkItems.value[item.id];
+                    continue;
+                }
+                bulkProgress.value = `Registrando pago ${idx + 1} de ${items.length}: #${item.number} (${item.customer_name})…`;
+                try {
+                    await api.post(`${storeRoot}/sales/orders/${item.id}/payment`, {
+                        request_key: crypto.randomUUID(),
+                        version: item.version,
+                        amount: pendingNum.toFixed(2),
+                        payment_method: paymentMethod.value,
+                    });
+                    delete bulkItems.value[item.id];
+                    applied++;
+                } catch (failure) {
+                    const message = axios.isAxiosError(failure) && typeof failure.response?.data?.message === 'string'
+                        ? failure.response.data.message : errorMessage(failure);
+                    bulkResults.value.push({ id: item.id, message: `#${item.number} (${item.customer_name}): ${message}` });
+                }
+                continue;
+            }
             const path = action === 'dispatch' ? `baskets/${item.id}/dispatch` : `sales/orders/${item.id}/${action}`;
             try {
                 await api.post(`${storeRoot}/${path}`, { request_key: crypto.randomUUID(), version: item.version });
@@ -197,7 +223,9 @@ async function applyBulk() {
         if (applied) {
             notice.value = action === 'send_invoice'
                 ? `${applied} de ${items.length} facturas enviadas por WhatsApp.`
-                : `${applied} de ${items.length} apartados actualizados.`;
+                : action === 'pay_full'
+                    ? `${applied} de ${items.length} apartados marcados como pagados.`
+                    : `${applied} de ${items.length} apartados actualizados.`;
         }
         if (bulkResults.value.length === 0) modal.value = '';
         if (selectedId.value && items.some(item => item.id === selectedId.value)) {
@@ -813,6 +841,7 @@ onUnmounted(() => {
             </button>
             <template v-if="bulkMode">
                 <button type="button" class="button secondary" :disabled="locked || !cards.length" @click="cards.forEach(card => bulkItems[card.id] = card)">Seleccionar esta página</button>
+                <button v-if="canBulkPay" type="button" class="button primary" :disabled="locked || dirty || !bulkSelection.length" @click="openBulk($event, 'pay_full')">Marcar pagado ({{ bulkSelection.length }})</button>
                 <button v-if="canBulkSendInvoices" type="button" class="button primary" :disabled="locked || dirty || !bulkSelection.length" @click="openBulk($event, 'send_invoice')">Enviar facturas ({{ bulkSelection.length }})</button>
                 <button type="button" class="button primary" :disabled="locked || dirty || !bulkSelection.length" @click="openBulk($event)">Cambiar estado ({{ bulkSelection.length }})</button>
             </template>
@@ -950,6 +979,10 @@ onUnmounted(() => {
                     </select>
                 </label>
                 <p v-if="bulkProgress" class="notice" role="status">{{ bulkProgress }}</p>
+                <template v-if="bulkAction === 'pay_full'">
+                    <PaymentMethodPicker v-model="paymentMethod" label="Método de pago" />
+                    <p>Se registrará el saldo pendiente completo de cada apartado seleccionado usando este método de pago.</p>
+                </template>
                 <p v-if="bulkAction === 'send_invoice'">Se enviarán por WhatsApp las facturas de los apartados seleccionados. Si algún apartado aún no tiene factura, se facturará automáticamente antes de enviarla.</p>
                 <p v-if="bulkAction === 'dispatch'">Confirma que los paquetes seleccionados ya fueron despachados.</p>
                 <p v-if="bulkAction === 'cancel'">Se liberará el inventario de los apartados que se puedan cancelar.</p>
