@@ -186,6 +186,7 @@ Route::middleware(['auth:sanctum', 'active', 'auth.session'])->group(function ()
                 Route::post('shipments/{shipment}/refresh-tracking', [ShippingController::class, 'refreshTracking'])->whereNumber('shipment')->middleware('can:sales.view');
                 Route::post('shipments/{shipment}/mark-printed', [ShippingController::class, 'markPrinted'])->whereNumber('shipment')->middleware('can:sales.view');
                 Route::post('batch-labels', [ShippingController::class, 'batchLabels'])->middleware('can:sales.view');
+                Route::post('batch-labels/pdf', [ShippingController::class, 'batchLabelsPdf'])->middleware('can:sales.view');
             });
             Route::post('invoices/{invoice}/whatsapp', [WhatsAppInvoiceController::class, 'send'])->whereNumber('invoice')->middleware(['can:invoices.view', 'can:sales.create', 'throttle:60,1']);
             Route::get('whatsapp/automations', [WhatsAppAutomationController::class, 'show'])->middleware('can:sales.view');

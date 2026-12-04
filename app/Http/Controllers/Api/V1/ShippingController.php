@@ -13,9 +13,11 @@ use App\Models\Customer;
 use App\Models\SalesOrder;
 use App\Models\Shipment;
 use App\Models\ShippingSetting;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
 class ShippingController extends Controller
@@ -938,6 +940,113 @@ class ShippingController extends Controller
                 'printed_at' => $shipment->printed_at?->toIso8601String(),
                 'print_count' => (int) $shipment->print_count,
             ],
+        ]);
+    }
+
+    public function batchLabelsPdf(Request $request, StoreContext $context, EasyPostClient $client)
+    {
+        $data = $request->validate([
+            'shipment_ids' => ['required', 'array', 'min:1', 'max:50'],
+            'shipment_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'allow_reprint' => ['sometimes', 'boolean'],
+        ]);
+
+        $allowReprint = (bool) ($data['allow_reprint'] ?? false);
+        $storeId = $context->store()->id;
+        $setting = $this->settingForStore($storeId);
+        $testKey = $setting->test_api_key_encrypted ? Crypt::decryptString($setting->test_api_key_encrypted) : null;
+        $prodKey = $setting->production_api_key_encrypted ? Crypt::decryptString($setting->production_api_key_encrypted) : null;
+
+        $query = Shipment::with(['customer:id,full_name', 'order:id,basket_number'])
+            ->where('store_id', $storeId)
+            ->whereIn('id', $data['shipment_ids'])
+            ->where('status', 'purchased')
+            ->whereNotNull('label_url')
+            ->orderByDesc('id');
+
+        if (! $allowReprint) {
+            $query->whereNull('printed_at');
+        }
+
+        $shipments = $query->get();
+        if ($shipments->isEmpty()) {
+            return response()->json([
+                'message' => $allowReprint
+                    ? 'No se encontró la etiqueta para reimprimir.'
+                    : 'No hay etiquetas sin imprimir en la selección.',
+            ], 422);
+        }
+
+        $pagesHtml = [];
+        $now = now();
+        foreach ($shipments as $s) {
+            $labelUrl = (string) $s->label_url;
+            $imageUrl = preg_match('/\.png(\?|$)/i', $labelUrl) ? $labelUrl : null;
+
+            if ($imageUrl === null && $s->easypost_shipment_id) {
+                $apiKey = $s->mode === 'production' ? $prodKey : $testKey;
+                if ($apiKey) {
+                    try {
+                        $imageUrl = $client->getLabelPngUrl($apiKey, $s->easypost_shipment_id);
+                    } catch (\Throwable) {
+                        $imageUrl = null;
+                    }
+                }
+            }
+
+            $dataUri = null;
+            if ($imageUrl) {
+                try {
+                    $imgResp = Http::timeout(20)->get($imageUrl);
+                    if ($imgResp->successful() && $imgResp->body() !== '') {
+                        $mime = strtolower((string) $imgResp->header('Content-Type', 'image/png'));
+                        if (! str_starts_with($mime, 'image/')) {
+                            $mime = 'image/png';
+                        } else {
+                            $mime = trim(explode(';', $mime)[0]);
+                        }
+                        $dataUri = 'data:'.$mime.';base64,'.base64_encode($imgResp->body());
+                    }
+                } catch (\Throwable) {
+                    $dataUri = null;
+                }
+            }
+
+            $s->forceFill([
+                'printed_at' => $now,
+                'print_count' => ((int) $s->print_count) + 1,
+            ])->save();
+
+            if ($dataUri) {
+                $pagesHtml[] = '<div class="page"><img src="'.$dataUri.'" alt="Etiqueta" /></div>';
+            } else {
+                $ref = e($s->order?->basket_number ? 'Pedido #'.$s->order->basket_number : 'Etiqueta #'.$s->id);
+                $recipient = e($s->customer?->full_name ?: ($s->to_address['name'] ?? 'Destinatario'));
+                $tracking = e((string) ($s->tracking_code ?? ''));
+                $pagesHtml[] = '<div class="page fallback"><p><strong>'.$ref.'</strong></p><p>'.$recipient.'</p><p>'.$tracking.'</p><p>No se pudo descargar la imagen PNG desde EasyPost.</p></div>';
+            }
+        }
+
+        $html = '<!doctype html><html lang="es"><head><meta charset="utf-8"><style>'
+            .'@page { size: 4in 6in; margin: 0; }'
+            .'html, body { margin: 0; padding: 0; width: 4in; }'
+            .'.page { width: 4in; height: 6in; margin: 0; padding: 0; overflow: hidden; page-break-after: always; }'
+            .'.page:last-child { page-break-after: auto; }'
+            .'.page img { width: 4in; height: 6in; display: block; }'
+            .'.fallback { font-family: DejaVu Sans, sans-serif; font-size: 12pt; padding: 0.4in; box-sizing: border-box; }'
+            .'</style></head><body>'.implode('', $pagesHtml).'</body></html>';
+
+        $pdfOutput = Pdf::loadHTML($html)
+            ->setPaper([0, 0, 288, 432], 'portrait')
+            ->output();
+
+        $filename = 'etiquetas-4x6-'.now()->format('Ymd-His').'.pdf';
+
+        return response($pdfOutput, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="'.$filename.'"',
+            'X-Label-Count' => (string) count($pagesHtml),
+            'Cache-Control' => 'no-store, private',
         ]);
     }
 }

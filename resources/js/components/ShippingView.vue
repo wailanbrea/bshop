@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import axios from 'axios';
 import { api, errorMessage } from '../api';
 import { amount } from '../catalog';
 import { extractCleanPhone, looksLikeFullAddress, parseAddressText, pasteCleanPhone, readClipboardText } from '../lib/parseAddress';
@@ -223,6 +224,9 @@ const shipments = ref<ShipmentRecord[]>([]);
 const selectedHistoryId = ref<number | null>(null);
 const selectedLabelIds = ref<number[]>([]);
 const printingBatch = ref(false);
+const batchPdfUrl = ref<string | null>(null);
+const batchPdfCount = ref(0);
+const batchPdfFilename = ref('etiquetas-4x6.pdf');
 const historyDetail = ref<HTMLElement | null>(null);
 const historyStatus = ref('purchased');
 const historyPrintStatus = ref<'unprinted' | 'all'>('unprinted');
@@ -255,129 +259,67 @@ function clearLabelSelection() {
     selectedLabelIds.value = [];
 }
 
-function escapeHtml(raw: string): string {
-    return raw
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+function clearBatchPdf() {
+    if (batchPdfUrl.value) {
+        URL.revokeObjectURL(batchPdfUrl.value);
+        batchPdfUrl.value = null;
+        batchPdfCount.value = 0;
+    }
 }
 
 async function printLabelIds(shipmentIds: number[], allowReprint = false) {
     if (!root.value || !shipmentIds.length || printingBatch.value) return;
     error.value = '';
     notice.value = '';
-    // Open window synchronously before await so Safari / iPadOS does not block the popup
-    const printWin = window.open('', '_blank');
-    if (!printWin) {
-        error.value = 'Tu navegador bloqueó la ventana de impresión. Permite las ventanas emergentes para imprimir etiquetas.';
-        return;
-    }
-    printWin.document.open();
-    printWin.document.write('<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Preparando etiquetas…</title><style>body{font-family:system-ui,-apple-system,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;color:#2f2544;background:#faf8ff;}</style></head><body><p>Preparando ' + shipmentIds.length + ' etiqueta(s) 4×6…</p></body></html>');
-    printWin.document.close();
-
+    clearBatchPdf();
     printingBatch.value = true;
     try {
-        const res = await api.post(
-            `${root.value}/batch-labels`,
+        const res = await api.post<Blob>(
+            `${root.value}/batch-labels/pdf`,
             { shipment_ids: shipmentIds, allow_reprint: allowReprint },
-            { timeout: 90000 }
+            { responseType: 'blob', headers: { Accept: 'application/pdf' }, timeout: 120000 }
         );
-        const labels = (res.data?.data?.labels || []) as Array<{
-            id: number;
-            tracking_code: string | null;
-            carrier: string | null;
-            service: string | null;
-            customer_name: string | null;
-            order_number: string | null;
-            image_url: string | null;
-            label_url: string | null;
-        }>;
-        if (!labels.length) {
-            printWin.close();
-            error.value = allowReprint
-                ? 'No se encontró la etiqueta para reimprimir.'
-                : 'No hay etiquetas sin imprimir en la selección.';
+        const blob = res.data;
+        if (!blob || !/^application\/pdf(?:;|$)/i.test(blob.type)) {
+            let msg = 'No se pudo generar el PDF de las etiquetas.';
+            try {
+                const parsed = JSON.parse(await blob.text());
+                if (typeof parsed?.message === 'string' && parsed.message) msg = parsed.message;
+            } catch { /* ignore */ }
+            error.value = msg;
             return;
         }
 
-        const pagesHtml = labels.map((lbl, idx) => {
-            const caption = [
-                lbl.order_number ? `Pedido #${lbl.order_number}` : `Etiqueta #${lbl.id}`,
-                lbl.customer_name,
-                lbl.tracking_code,
-            ].filter(Boolean).join(' · ');
+        const countHeader = Number(res.headers?.['x-label-count'] || shipmentIds.length);
+        const objectUrl = URL.createObjectURL(blob);
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        batchPdfUrl.value = objectUrl;
+        batchPdfCount.value = Number.isFinite(countHeader) && countHeader > 0 ? countHeader : shipmentIds.length;
+        batchPdfFilename.value = `etiquetas-4x6-${stamp}.pdf`;
 
-            if (lbl.image_url) {
-                return `<section class="label-page"><img src="${escapeHtml(lbl.image_url)}" alt="${escapeHtml(caption)}" loading="eager" /></section>`;
-            }
-            if (lbl.label_url) {
-                return `<section class="label-page fallback"><div><p><strong>${escapeHtml(caption)}</strong></p><p>Esta etiqueta no devolvió vista PNG directa.</p><p><a href="${escapeHtml(lbl.label_url)}" target="_blank" rel="noopener noreferrer">Abrir etiqueta #${idx + 1}</a></p></div></section>`;
-            }
-            return '';
-        }).join('');
-
-        const docHtml = `<!doctype html>
-<html lang="es">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Etiquetas 4×6 (${labels.length})</title>
-  <style>
-    @page { size: 4in 6in; margin: 0; }
-    * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; background: #f3f1f8; font-family: system-ui, -apple-system, sans-serif; }
-    .toolbar { position: sticky; top: 0; z-index: 10; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 16px; background: #1e1830; color: #fff; font-size: 14px; }
-    .toolbar button { padding: 8px 16px; border: 0; border-radius: 8px; background: #6435ed; color: #fff; font-weight: 700; cursor: pointer; font-size: 14px; }
-    .label-page { width: 4in; height: 6in; background: #fff; margin: 12px auto; page-break-after: always; break-after: page; display: flex; align-items: center; justify-content: center; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
-    .label-page:last-child { page-break-after: auto; break-after: auto; }
-    .label-page img { width: 4in; height: 6in; object-fit: contain; display: block; }
-    .fallback { padding: 20px; text-align: center; }
-    @media print {
-      html, body { background: #fff; }
-      .toolbar { display: none !important; }
-      .label-page { margin: 0; box-shadow: none; }
-    }
-  </style>
-</head>
-<body>
-  <div class="toolbar">
-    <span><strong>${labels.length}</strong> etiqueta(s) 4×6 listas para imprimir</span>
-    <button type="button" onclick="window.print()">Imprimir ahora</button>
-  </div>
-  ${pagesHtml}
-  <script>
-    (function () {
-      var imgs = Array.prototype.slice.call(document.querySelectorAll('img'));
-      if (!imgs.length) return;
-      Promise.all(imgs.map(function (img) {
-        if (img.complete) return Promise.resolve();
-        return new Promise(function (resolve) {
-          img.addEventListener('load', resolve, { once: true });
-          img.addEventListener('error', resolve, { once: true });
-        });
-      })).then(function () {
-        setTimeout(function () { window.print(); }, 250);
-      });
-    })();
-  <\/script>
-</body>
-</html>`;
-
-        printWin.document.open();
-        printWin.document.write(docHtml);
-        printWin.document.close();
         if (!allowReprint) {
             selectedLabelIds.value = [];
         }
         notice.value = allowReprint
-            ? 'Etiqueta lista para reimpresión.'
-            : `Se prepararon ${labels.length} etiqueta(s) 4×6 y se marcaron como impresas.`;
+            ? 'PDF 4×6 listo para reimprimir.'
+            : `PDF 4×6 listo con ${batchPdfCount.value} etiqueta(s). Toca «Abrir PDF 4×6 para imprimir».`;
         await loadHistory(historyPage.value);
+
+        // Try opening directly on desktop; on iPhone/iPad Safari the inline banner button opens it with a direct tap
+        const opened = window.open(objectUrl, '_blank', 'noopener,noreferrer');
+        if (!opened) {
+            await nextTick();
+        }
     } catch (e) {
-        printWin.close();
+        if (axios.isAxiosError(e) && e.response?.data instanceof Blob) {
+            try {
+                const parsed = JSON.parse(await e.response.data.text());
+                if (typeof parsed?.message === 'string' && parsed.message) {
+                    error.value = parsed.message;
+                    return;
+                }
+            } catch { /* fallback below */ }
+        }
         error.value = errorMessage(e);
     } finally {
         printingBatch.value = false;
@@ -1099,6 +1041,10 @@ onMounted(async () => {
     await loadSettings(true);
     await Promise.all([loadPendingOrders(), loadHistory(1)]);
 });
+
+onUnmounted(() => {
+    clearBatchPdf();
+});
 </script>
 
 <template>
@@ -1412,6 +1358,19 @@ onMounted(async () => {
                     <option value="production">Solo Producción</option>
                 </select>
                 <button type="button" class="button secondary" :disabled="loading" @click="loadHistory(1)">Buscar</button>
+            </div>
+
+            <div v-if="batchPdfUrl" class="ship-purchased-box" role="status">
+                <p><strong>PDF 4×6 listo con {{ batchPdfCount }} etiqueta(s)</strong></p>
+                <div class="ship-actions-row">
+                    <a :href="batchPdfUrl" target="_blank" rel="noopener noreferrer" class="button primary">
+                        🖨 Abrir PDF 4×6 para imprimir ({{ batchPdfCount }})
+                    </a>
+                    <a :href="batchPdfUrl" :download="batchPdfFilename" class="button secondary">
+                        Descargar PDF
+                    </a>
+                    <button type="button" class="button secondary" @click="clearBatchPdf">Cerrar</button>
+                </div>
             </div>
 
             <div v-if="printableShipments.length || selectedLabelIds.length" class="ship-batch-bar">
