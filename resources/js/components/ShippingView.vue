@@ -270,6 +270,11 @@ function isShipmentPrinted(shipment: ShipmentRecord): boolean {
 
 const selectedHistoryShipment = computed(() => shipments.value.find(shipment => shipment.id === selectedHistoryId.value));
 const printableShipments = computed(() => shipments.value.filter(s => s.status === 'purchased' && Boolean(s.label_url) && !isShipmentPrinted(s)));
+const selectableShipments = computed(() => shipments.value.filter(s => s.status === 'purchased' && Boolean(s.label_url)));
+const hasSelectedPrinted = computed(() => selectedLabelIds.value.some(id => {
+    const found = shipments.value.find(s => s.id === id);
+    return found ? isShipmentPrinted(found) : historyPrintStatus.value === 'all';
+}));
 
 function toggleLabelSelection(id: number) {
     const idx = selectedLabelIds.value.indexOf(id);
@@ -280,8 +285,8 @@ function toggleLabelSelection(id: number) {
     }
 }
 
-function selectAllPrintableLabels() {
-    const ids = printableShipments.value.map(s => s.id);
+function selectAllSelectableLabels() {
+    const ids = selectableShipments.value.map(s => s.id);
     const merged = new Set([...selectedLabelIds.value, ...ids]);
     selectedLabelIds.value = Array.from(merged);
 }
@@ -427,14 +432,12 @@ async function printLabelIds(shipmentIds: number[], allowReprint = false) {
         batchPdfCount.value = addedCount;
         batchPdfFilename.value = `etiquetas-4x6-${stamp}.pdf`;
 
-        if (!allowReprint) {
-            selectedLabelIds.value = [];
-        }
+        selectedLabelIds.value = [];
         notice.value = failedRefs.length
             ? `PDF 4×6 listo con ${addedCount} etiqueta(s). No se pudieron incluir: ${failedRefs.join(', ')}.`
             : allowReprint
-                ? 'PDF 4×6 listo para reimprimir.'
-                : `PDF 4×6 listo con ${addedCount} etiqueta(s). Toca «Abrir PDF 4×6 para imprimir».`;
+                ? `PDF 4×6 listo con ${addedCount} etiqueta(s) para reimprimir.`
+                : `PDF 4×6 listo con ${addedCount} etiqueta(s). Toca «Abrir / Imprimir PDF 4×6».`;
         await loadHistory(historyPage.value);
 
         const opened = window.open(objectUrl, '_blank');
@@ -449,7 +452,8 @@ async function printLabelIds(shipmentIds: number[], allowReprint = false) {
 }
 
 async function printSelectedLabels() {
-    await printLabelIds(selectedLabelIds.value, false);
+    const allowReprint = historyPrintStatus.value === 'all' || hasSelectedPrinted.value;
+    await printLabelIds(selectedLabelIds.value, allowReprint);
 }
 
 async function reprintShipment(shipment: ShipmentRecord) {
@@ -1563,19 +1567,19 @@ onUnmounted(() => {
             </div>
 
             <div class="ship-batch-bar">
-                <template v-if="printableShipments.length || selectedLabelIds.length">
-                    <button type="button" class="button secondary" :disabled="printingBatch || !printableShipments.length" @click="selectAllPrintableLabels">
-                        Seleccionar sin imprimir ({{ printableShipments.length }})
+                <template v-if="selectableShipments.length || selectedLabelIds.length">
+                    <button type="button" class="button secondary" :disabled="printingBatch || !selectableShipments.length" @click="selectAllSelectableLabels">
+                        {{ historyPrintStatus === 'all' ? `Seleccionar todas (${selectableShipments.length})` : `Seleccionar sin imprimir (${selectableShipments.length})` }}
                     </button>
                     <button v-if="selectedLabelIds.length" type="button" class="button secondary" :disabled="printingBatch" @click="clearLabelSelection">
                         Limpiar selección
                     </button>
                     <button type="button" class="button primary" :disabled="printingBatch || !selectedLabelIds.length" @click="printSelectedLabels">
-                        {{ printingBatch ? 'Preparando etiquetas…' : `🖨 Imprimir seleccionadas (${selectedLabelIds.length})` }}
+                        {{ printingBatch ? 'Preparando etiquetas…' : hasSelectedPrinted ? `🖨 Reimprimir seleccionadas (${selectedLabelIds.length})` : `🖨 Imprimir seleccionadas (${selectedLabelIds.length})` }}
                     </button>
                 </template>
                 <span v-else class="muted ship-empty">
-                    No hay etiquetas nuevas sin imprimir en esta vista. Las etiquetas ya impresas se pueden reimprimir tocando el pedido → <strong>🖨 Reimprimir</strong>.
+                    No hay etiquetas compradas en esta vista.
                 </span>
             </div>
 
@@ -1597,15 +1601,14 @@ onUnmounted(() => {
                     >
                         <div class="ship-history-card-top">
                             <small>{{ shipment.mode === 'production' ? 'Producción' : 'Pruebas' }} · Etiqueta #{{ shipment.id }}</small>
-                            <label v-if="shipment.status === 'purchased' && shipment.label_url && !isShipmentPrinted(shipment)" class="ship-batch-check" @click.stop>
+                            <label v-if="shipment.status === 'purchased' && shipment.label_url" class="ship-batch-check" @click.stop>
                                 <input
                                     type="checkbox"
                                     :checked="selectedLabelIds.includes(shipment.id)"
                                     @change="toggleLabelSelection(shipment.id)"
                                 />
-                                <span>Imprimir</span>
+                                <span>{{ isShipmentPrinted(shipment) ? 'Reimprimir' : 'Imprimir' }}</span>
                             </label>
-                            <span v-else-if="isShipmentPrinted(shipment)" class="ship-printed-tag">Impresa</span>
                         </div>
                         <strong class="basket-number">{{ shipmentReference(shipment) }}</strong>
                         <small v-if="shipment.order?.created_at" class="muted">
@@ -1613,7 +1616,10 @@ onUnmounted(() => {
                         </small>
                         <strong class="basket-customer-name">{{ shipment.customer?.full_name || shipment.to_address?.name || 'Destinatario' }}</strong>
                         <span v-if="shipment.carrier">{{ shipment.carrier }} {{ shipment.service }}</span>
-                        <span class="basket-flags"><span>{{ shipmentStatus(shipment) }}</span></span>
+                        <span class="basket-flags">
+                            <span>{{ shipmentStatus(shipment) }}</span>
+                            <span v-if="isShipmentPrinted(shipment)" class="ship-printed-tag">Impresa</span>
+                        </span>
                         <span v-if="shipment.id === selectedHistoryId" class="basket-selection" aria-hidden="true">✓</span>
                     </div>
                 </section>
