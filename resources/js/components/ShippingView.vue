@@ -225,6 +225,7 @@ const selectedHistoryId = ref<number | null>(null);
 const selectedLabelIds = ref<number[]>([]);
 const printingBatch = ref(false);
 const batchPdfUrl = ref<string | null>(null);
+const batchPdfBlob = ref<Blob | null>(null);
 const batchPdfCount = ref(0);
 const batchPdfFilename = ref('etiquetas-4x6.pdf');
 const historyDetail = ref<HTMLElement | null>(null);
@@ -269,7 +270,41 @@ function clearBatchPdf() {
     if (batchPdfUrl.value) {
         URL.revokeObjectURL(batchPdfUrl.value);
         batchPdfUrl.value = null;
+        batchPdfBlob.value = null;
         batchPdfCount.value = 0;
+    }
+}
+
+function downloadBatchPdf() {
+    if (!batchPdfUrl.value) return;
+    const link = document.createElement('a');
+    link.href = batchPdfUrl.value;
+    link.download = batchPdfFilename.value;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+}
+
+async function openBatchPdf() {
+    if (!batchPdfUrl.value || !batchPdfBlob.value) return;
+    // On iPhone/iPad (Safari & PWA), native Share Sheet lets the user tap "Print" or thermal printer app directly
+    const isTouchApple = typeof navigator !== 'undefined' && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+    if (isTouchApple && typeof navigator.share === 'function' && typeof File !== 'undefined') {
+        try {
+            const file = new File([batchPdfBlob.value], batchPdfFilename.value, { type: 'application/pdf' });
+            if (typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] })) {
+                await navigator.share({ files: [file], title: batchPdfFilename.value });
+                return;
+            }
+        } catch (err: any) {
+            if (err?.name === 'AbortError') return;
+            // Fall through to window.open / download
+        }
+    }
+    // IMPORTANT: Never pass noopener/noreferrer for blob: URLs (WebKit/Chromium block blob reads in isolated processes)
+    const opened = window.open(batchPdfUrl.value, '_blank');
+    if (!opened) {
+        downloadBatchPdf();
     }
 }
 
@@ -363,6 +398,7 @@ async function printLabelIds(shipmentIds: number[], allowReprint = false) {
         const blob = new Blob([new Uint8Array(mergedBytes)], { type: 'application/pdf' });
         const objectUrl = URL.createObjectURL(blob);
         const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        batchPdfBlob.value = blob;
         batchPdfUrl.value = objectUrl;
         batchPdfCount.value = addedCount;
         batchPdfFilename.value = `etiquetas-4x6-${stamp}.pdf`;
@@ -377,7 +413,7 @@ async function printLabelIds(shipmentIds: number[], allowReprint = false) {
                 : `PDF 4×6 listo con ${addedCount} etiqueta(s). Toca «Abrir PDF 4×6 para imprimir».`;
         await loadHistory(historyPage.value);
 
-        const opened = window.open(objectUrl, '_blank', 'noopener,noreferrer');
+        const opened = window.open(objectUrl, '_blank');
         if (!opened) {
             await nextTick();
         }
@@ -1429,12 +1465,12 @@ onUnmounted(() => {
             <div v-if="batchPdfUrl" class="ship-purchased-box" role="status">
                 <p><strong>PDF 4×6 listo con {{ batchPdfCount }} etiqueta(s)</strong></p>
                 <div class="ship-actions-row">
-                    <a :href="batchPdfUrl" target="_blank" rel="noopener noreferrer" class="button primary">
-                        🖨 Abrir PDF 4×6 para imprimir ({{ batchPdfCount }})
-                    </a>
-                    <a :href="batchPdfUrl" :download="batchPdfFilename" class="button secondary">
+                    <button type="button" class="button primary" @click="openBatchPdf">
+                        🖨 Abrir / Imprimir PDF 4×6 ({{ batchPdfCount }})
+                    </button>
+                    <button type="button" class="button secondary" @click="downloadBatchPdf">
                         Descargar PDF
-                    </a>
+                    </button>
                     <button type="button" class="button secondary" @click="clearBatchPdf">Cerrar</button>
                 </div>
             </div>
@@ -1529,12 +1565,12 @@ onUnmounted(() => {
                     <div v-if="batchPdfUrl" class="ship-purchased-box" role="status">
                         <p><strong>PDF 4×6 listo con {{ batchPdfCount }} etiqueta(s)</strong></p>
                         <div class="ship-actions-row">
-                            <a :href="batchPdfUrl" target="_blank" rel="noopener noreferrer" class="button primary">
-                                🖨 Abrir PDF 4×6 para imprimir ({{ batchPdfCount }})
-                            </a>
-                            <a :href="batchPdfUrl" :download="batchPdfFilename" class="button secondary">
+                            <button type="button" class="button primary" @click="openBatchPdf">
+                                🖨 Abrir / Imprimir PDF 4×6 ({{ batchPdfCount }})
+                            </button>
+                            <button type="button" class="button secondary" @click="downloadBatchPdf">
                                 Descargar PDF
-                            </a>
+                            </button>
                             <button type="button" class="button secondary" @click="clearBatchPdf">Cerrar</button>
                         </div>
                     </div>
