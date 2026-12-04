@@ -9,6 +9,7 @@
     },
     "dependencies": {
         "echarts": "^6.1.0",
+        "pdf-lib": "^1.17.1",
         "vue": "^3.5.0",
         "vue-echarts": "^8.3.2"
     },

@@ -267,6 +267,15 @@ function clearBatchPdf() {
     }
 }
 
+function base64ToBytes(b64: string): Uint8Array {
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+}
+
 async function printLabelIds(shipmentIds: number[], allowReprint = false) {
     if (!root.value || !shipmentIds.length || printingBatch.value) return;
     error.value = '';
@@ -274,52 +283,99 @@ async function printLabelIds(shipmentIds: number[], allowReprint = false) {
     clearBatchPdf();
     printingBatch.value = true;
     try {
-        const res = await api.post<Blob>(
-            `${root.value}/batch-labels/pdf`,
+        const res = await api.post(
+            `${root.value}/batch-labels`,
             { shipment_ids: shipmentIds, allow_reprint: allowReprint },
-            { responseType: 'blob', headers: { Accept: 'application/pdf' }, timeout: 120000 }
+            { timeout: 120000 }
         );
-        const blob = res.data;
-        if (!blob || !/^application\/pdf(?:;|$)/i.test(blob.type)) {
-            let msg = 'No se pudo generar el PDF de las etiquetas.';
-            try {
-                const parsed = JSON.parse(await blob.text());
-                if (typeof parsed?.message === 'string' && parsed.message) msg = parsed.message;
-            } catch { /* ignore */ }
-            error.value = msg;
+        const labels = (res.data?.data?.labels || []) as Array<{
+            id: number;
+            order_number: string | null;
+            customer_name: string | null;
+            tracking_code: string | null;
+            content_type: string | null;
+            file_base64: string | null;
+            label_url: string | null;
+        }>;
+        if (!labels.length) {
+            error.value = allowReprint
+                ? 'No se encontró la etiqueta para reimprimir.'
+                : 'No hay etiquetas sin imprimir en la selección.';
             return;
         }
 
-        const countHeader = Number(res.headers?.['x-label-count'] || shipmentIds.length);
+        const { PDFDocument } = await import('pdf-lib');
+        const mergedDoc = await PDFDocument.create();
+        let addedCount = 0;
+        const failedRefs: string[] = [];
+
+        for (const lbl of labels) {
+            if (!lbl.file_base64 || !lbl.content_type) {
+                failedRefs.push(lbl.order_number ? `#${lbl.order_number}` : `Etiqueta #${lbl.id}`);
+                continue;
+            }
+            try {
+                const bytes = base64ToBytes(lbl.file_base64);
+                if (lbl.content_type === 'application/pdf') {
+                    const srcDoc = await PDFDocument.load(bytes);
+                    const pages = await mergedDoc.copyPages(srcDoc, srcDoc.getPageIndices());
+                    for (const page of pages) {
+                        mergedDoc.addPage(page);
+                    }
+                    addedCount++;
+                } else if (lbl.content_type === 'image/png' || lbl.content_type === 'image/jpeg') {
+                    const img = lbl.content_type === 'image/png'
+                        ? await mergedDoc.embedPng(bytes)
+                        : await mergedDoc.embedJpg(bytes);
+                    const pageW = 288; // 4 in
+                    const pageH = 432; // 6 in
+                    const page = mergedDoc.addPage([pageW, pageH]);
+                    const scale = Math.min(pageW / img.width, pageH / img.height);
+                    const drawW = img.width * scale;
+                    const drawH = img.height * scale;
+                    page.drawImage(img, {
+                        x: (pageW - drawW) / 2,
+                        y: (pageH - drawH) / 2,
+                        width: drawW,
+                        height: drawH,
+                    });
+                    addedCount++;
+                } else {
+                    failedRefs.push(lbl.order_number ? `#${lbl.order_number}` : `Etiqueta #${lbl.id}`);
+                }
+            } catch {
+                failedRefs.push(lbl.order_number ? `#${lbl.order_number}` : `Etiqueta #${lbl.id}`);
+            }
+        }
+
+        if (addedCount === 0) {
+            error.value = 'No se pudieron descargar los archivos de las etiquetas desde EasyPost.';
+            return;
+        }
+
+        const mergedBytes = await mergedDoc.save();
+        const blob = new Blob([new Uint8Array(mergedBytes)], { type: 'application/pdf' });
         const objectUrl = URL.createObjectURL(blob);
         const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
         batchPdfUrl.value = objectUrl;
-        batchPdfCount.value = Number.isFinite(countHeader) && countHeader > 0 ? countHeader : shipmentIds.length;
+        batchPdfCount.value = addedCount;
         batchPdfFilename.value = `etiquetas-4x6-${stamp}.pdf`;
 
         if (!allowReprint) {
             selectedLabelIds.value = [];
         }
-        notice.value = allowReprint
-            ? 'PDF 4×6 listo para reimprimir.'
-            : `PDF 4×6 listo con ${batchPdfCount.value} etiqueta(s). Toca «Abrir PDF 4×6 para imprimir».`;
+        notice.value = failedRefs.length
+            ? `PDF 4×6 listo con ${addedCount} etiqueta(s). No se pudieron incluir: ${failedRefs.join(', ')}.`
+            : allowReprint
+                ? 'PDF 4×6 listo para reimprimir.'
+                : `PDF 4×6 listo con ${addedCount} etiqueta(s). Toca «Abrir PDF 4×6 para imprimir».`;
         await loadHistory(historyPage.value);
 
-        // Try opening directly on desktop; on iPhone/iPad Safari the inline banner button opens it with a direct tap
         const opened = window.open(objectUrl, '_blank', 'noopener,noreferrer');
         if (!opened) {
             await nextTick();
         }
     } catch (e) {
-        if (axios.isAxiosError(e) && e.response?.data instanceof Blob) {
-            try {
-                const parsed = JSON.parse(await e.response.data.text());
-                if (typeof parsed?.message === 'string' && parsed.message) {
-                    error.value = parsed.message;
-                    return;
-                }
-            } catch { /* fallback below */ }
-        }
         error.value = errorMessage(e);
     } finally {
         printingBatch.value = false;

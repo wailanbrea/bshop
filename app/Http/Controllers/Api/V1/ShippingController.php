@@ -886,23 +886,61 @@ class ShippingController extends Controller
         $now = now();
         foreach ($shipments as $s) {
             $labelUrl = (string) $s->label_url;
-            $imageUrl = preg_match('/\.png(\?|$)/i', $labelUrl) ? $labelUrl : null;
+            $candidateUrls = array_values(array_unique(array_filter([$labelUrl])));
 
-            if ($imageUrl === null && $s->easypost_shipment_id) {
+            // If label_url looks like ZPL/EPL, also try converting to PDF or PNG via EasyPost
+            if (preg_match('/\.(zpl|epl2?)(\?|$)/i', $labelUrl) && $s->easypost_shipment_id) {
                 $apiKey = $s->mode === 'production' ? $prodKey : $testKey;
                 if ($apiKey) {
                     try {
-                        $imageUrl = $client->getLabelPngUrl($apiKey, $s->easypost_shipment_id);
+                        $pngUrl = $client->getLabelPngUrl($apiKey, $s->easypost_shipment_id);
+                        if ($pngUrl) {
+                            array_unshift($candidateUrls, $pngUrl);
+                        }
                     } catch (\Throwable) {
-                        $imageUrl = null;
+                        // ignore fallback error
                     }
                 }
             }
 
-            $s->forceFill([
-                'printed_at' => $now,
-                'print_count' => ((int) $s->print_count) + 1,
-            ])->save();
+            $fileBase64 = null;
+            $contentType = null;
+            foreach ($candidateUrls as $url) {
+                try {
+                    $resp = Http::timeout(25)->get($url);
+                    $body = $resp->body();
+                    if (! $resp->successful() || $body === '') {
+                        continue;
+                    }
+                    $detected = null;
+                    if (str_starts_with($body, '%PDF-')) {
+                        $detected = 'application/pdf';
+                    } elseif (str_starts_with($body, "\x89PNG\r\n\x1a\n")) {
+                        $detected = 'image/png';
+                    } elseif (str_starts_with($body, "\xFF\xD8\xFF")) {
+                        $detected = 'image/jpeg';
+                    } else {
+                        $hdr = strtolower(trim(explode(';', (string) $resp->header('Content-Type', ''))[0]));
+                        if (in_array($hdr, ['application/pdf', 'image/png', 'image/jpeg'], true)) {
+                            $detected = $hdr;
+                        }
+                    }
+                    if ($detected !== null) {
+                        $contentType = $detected;
+                        $fileBase64 = base64_encode($body);
+                        break;
+                    }
+                } catch (\Throwable) {
+                    continue;
+                }
+            }
+
+            if ($fileBase64 !== null) {
+                $s->forceFill([
+                    'printed_at' => $now,
+                    'print_count' => ((int) $s->print_count) + 1,
+                ])->save();
+            }
 
             $labels[] = [
                 'id' => $s->id,
@@ -912,7 +950,8 @@ class ShippingController extends Controller
                 'carrier' => $s->carrier,
                 'service' => $s->service,
                 'tracking_code' => $s->tracking_code,
-                'image_url' => $imageUrl,
+                'content_type' => $contentType,
+                'file_base64' => $fileBase64,
                 'label_url' => $labelUrl,
                 'printed_at' => $s->printed_at?->toIso8601String(),
                 'print_count' => (int) $s->print_count,
