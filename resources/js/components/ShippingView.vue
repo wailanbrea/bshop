@@ -429,7 +429,8 @@ function onPhonePaste(event: ClipboardEvent, target: ShippingAddressForm) {
 async function selectHistoryShipment(shipmentId: number) {
     selectedHistoryId.value = shipmentId;
     await nextTick();
-    historyDetail.value?.focus();
+    historyDetail.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    historyDetail.value?.focus({ preventScroll: true });
 }
 
 function shipmentReference(shipment: ShipmentRecord): string {
@@ -1494,7 +1495,7 @@ onUnmounted(() => {
                 <span>Página {{ historyPage }} de {{ historyLastPage }}</span>
                 <button type="button" class="button secondary" :disabled="historyPage >= historyLastPage || loading" @click="loadHistory(historyPage + 1)">Siguiente</button>
             </div>
-            <p v-if="!loading && shipments.length && !selectedHistoryShipment" class="muted">Selecciona un pedido para ver su rastreo y los movimientos de la etiqueta.</p>
+            <p v-if="!loading && shipments.length && !selectedHistoryShipment" class="muted">Toca cualquier pedido para ver su rastreo, reembolsar o reimprimir la etiqueta.</p>
                 <article v-if="selectedHistoryShipment" class="ship-history-card" aria-labelledby="ship-history-detail-title">
                     <div class="ship-history-top">
                         <div class="ship-status-badges">
@@ -1502,6 +1503,7 @@ onUnmounted(() => {
                             <span class="ship-pill" :class="selectedHistoryShipment.mode === 'production' ? 'is-prod' : 'is-test'">{{ selectedHistoryShipment.mode === 'production' ? 'Producción' : 'Pruebas' }}</span>
                             <span class="ship-pill is-neutral">{{ shipmentStatus(selectedHistoryShipment) }}</span>
                             <span v-if="selectedHistoryShipment.printed_at" class="ship-pill is-ok">Impresa · {{ formatDateTime(selectedHistoryShipment.printed_at) }}</span>
+                            <span v-else-if="isShipmentPrinted(selectedHistoryShipment)" class="ship-pill is-ok">Impresa</span>
                         </div>
                         <strong v-if="selectedHistoryShipment.rate_amount" class="ship-price">{{ amount(selectedHistoryShipment.rate_amount, selectedHistoryShipment.currency) }}</strong>
                     </div>
@@ -1520,9 +1522,21 @@ onUnmounted(() => {
                         <button v-if="selectedHistoryShipment.status === 'purchased' || selectedHistoryShipment.refund_status === 'submitted'" type="button" class="button secondary" :disabled="busy" @click="refreshTracking(selectedHistoryShipment)">Actualizar estado</button>
                         <button v-if="selectedHistoryShipment.status === 'purchasing' && canCreate" type="button" class="button secondary" :disabled="busy" @click="recoverLabel(selectedHistoryShipment)">Consultar compra</button>
                         <button v-if="selectedHistoryShipment.status === 'purchased' && selectedHistoryShipment.refund_status !== 'submitted' && canCreate" type="button" class="button secondary" :disabled="busy" @click="refundShipment(selectedHistoryShipment)">Reembolsar</button>
-                        <button v-if="selectedHistoryShipment.status === 'purchased' && selectedHistoryShipment.label_url && isShipmentPrinted(selectedHistoryShipment)" type="button" class="button secondary" :disabled="printingBatch" @click="reprintShipment(selectedHistoryShipment)">
+                        <button v-if="selectedHistoryShipment.status === 'purchased' && selectedHistoryShipment.label_url && isShipmentPrinted(selectedHistoryShipment)" type="button" class="button primary" :disabled="printingBatch" @click="reprintShipment(selectedHistoryShipment)">
                             {{ printingBatch ? 'Preparando…' : '🖨 Reimprimir' }}
                         </button>
+                    </div>
+                    <div v-if="batchPdfUrl" class="ship-purchased-box" role="status">
+                        <p><strong>PDF 4×6 listo con {{ batchPdfCount }} etiqueta(s)</strong></p>
+                        <div class="ship-actions-row">
+                            <a :href="batchPdfUrl" target="_blank" rel="noopener noreferrer" class="button primary">
+                                🖨 Abrir PDF 4×6 para imprimir ({{ batchPdfCount }})
+                            </a>
+                            <a :href="batchPdfUrl" :download="batchPdfFilename" class="button secondary">
+                                Descargar PDF
+                            </a>
+                            <button type="button" class="button secondary" @click="clearBatchPdf">Cerrar</button>
+                        </div>
                     </div>
                     <div class="ship-events-box">
                         <h4>Eventos de rastreo</h4>
