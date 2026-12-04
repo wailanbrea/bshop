@@ -145,6 +145,11 @@ const canManageSettings = computed(() => props.permissions.includes('business.ma
 const canCreate = computed(() => props.permissions.includes('sales.create'));
 
 const activeTab = ref<'create' | 'history' | 'settings'>('create');
+const mobileShowForm = ref(false);
+const showOrderPayFilter = ref(false);
+const showHistoryFilters = ref(false);
+const editingAddress = ref(false);
+const showAdvancedDims = ref(false);
 const loading = ref(false);
 const busy = ref(false);
 const error = ref('');
@@ -211,6 +216,25 @@ const totalParcelOz = computed(() => {
     const oz = Number(parcel.value.weight_oz_extra) || 0;
     return Math.max(0.1, Number((lb * 16 + oz).toFixed(2)));
 });
+const hasCompleteAddress = computed(() => Boolean(
+    toAddress.value.name.trim()
+    && toAddress.value.street1.trim()
+    && toAddress.value.city.trim()
+    && toAddress.value.state.trim()
+    && toAddress.value.zip.trim()
+));
+const activeHistoryFilterCount = computed(() => {
+    let count = 0;
+    if (historyStatus.value && historyStatus.value !== 'purchased') count++;
+    if (historyTracking.value) count++;
+    if (historyCarrier.value) count++;
+    if (historyMode.value && historyMode.value !== (settings.value?.mode || '')) count++;
+    return count;
+});
+function stepWeightLb(delta: number) {
+    const next = Math.max(0.1, Number(((Number(parcel.value.weight_lb) || 0) + delta).toFixed(1)));
+    parcel.value.weight_lb = next;
+}
 const editablePresets = ref<(PackagePreset & { weight_lb: number })[]>([]);
 const quotedShipment = ref<ShipmentRecord | null>(null);
 const selectedExistingLabel = computed(() => purchasedShipment.value?.order_id === selectedOrderId.value && purchasedShipment.value?.mode === 'production'
@@ -716,6 +740,8 @@ function selectPendingOrder(order: PendingOrder) {
             email: '',
         };
     }
+    editingAddress.value = !hasCompleteAddress.value;
+    mobileShowForm.value = true;
 }
 
 function startManualShipment() {
@@ -723,6 +749,8 @@ function startManualShipment() {
     originalAddress.value = null;
     selectedOrderId.value = null;
     selectedCustomerId.value = null;
+    editingAddress.value = true;
+    mobileShowForm.value = true;
     addressVerified.value = null;
     addressWarnings.value = [];
     quotedShipment.value = null;
@@ -1163,14 +1191,14 @@ onUnmounted(() => {
                     </span>
                 </div>
                 <div class="ship-tabs" role="tablist">
-                    <button type="button" class="button" :class="activeTab === 'create' ? 'primary' : 'secondary'" @click="activeTab = 'create'">
-                        Cotizar y comprar
+                    <button type="button" class="button" :class="activeTab === 'create' ? 'primary' : 'secondary'" @click="activeTab = 'create'; notice = ''; error = ''">
+                        Crear etiqueta
                     </button>
-                    <button type="button" class="button" :class="activeTab === 'history' ? 'primary' : 'secondary'" @click="activeTab = 'history'; loadHistory(1)">
-                        Historial y rastreo
+                    <button type="button" class="button" :class="activeTab === 'history' ? 'primary' : 'secondary'" @click="activeTab = 'history'; notice = ''; error = ''; loadHistory(1)">
+                        Imprimir y rastreo<template v-if="printableShipments.length"> ({{ printableShipments.length }})</template>
                     </button>
-                    <button v-if="canManageSettings" type="button" class="button" :class="activeTab === 'settings' ? 'primary' : 'secondary'" @click="activeTab = 'settings'">
-                        Configuración EasyPost
+                    <button v-if="canManageSettings" type="button" class="button ship-config-btn" :class="activeTab === 'settings' ? 'primary' : 'secondary'" title="Configuración EasyPost" @click="activeTab = 'settings'; notice = ''; error = ''">
+                        ⚙️ Config
                     </button>
                 </div>
             </div>
@@ -1179,13 +1207,32 @@ onUnmounted(() => {
         </section>
 
         <!-- TAB 1: Create / Quote Label -->
-        <div v-if="activeTab === 'create'" class="ship-workspace">
+        <div v-if="activeTab === 'create'" class="ship-workspace" :class="{ 'is-mobile-form': mobileShowForm }">
             <section class="panel ship-orders-col">
                 <div class="ship-col-head">
                     <h3>Pedidos de envío</h3>
                     <button type="button" class="text-button" @click="startManualShipment">+ Envío manual</button>
                 </div>
-                <div class="ship-order-filters" role="group" aria-label="Filtrar pedidos por estado de envío">
+                <div class="ship-search-row">
+                    <input v-model="orderSearch" type="search" placeholder="Buscar pedido o clienta…" @input="loadPendingOrders" />
+                    <button
+                        type="button"
+                        class="button secondary ship-filter-toggle"
+                        :aria-expanded="showOrderPayFilter"
+                        @click="showOrderPayFilter = !showOrderPayFilter"
+                    >
+                        Filtros{{ paymentFilter !== 'all' ? ' (1)' : '' }} ▾
+                    </button>
+                </div>
+                <div v-if="showOrderPayFilter" class="ship-collapsible-box">
+                    <label for="ship-payment-filter">Estado de pago</label>
+                    <select id="ship-payment-filter" v-model="paymentFilter" class="ship-payment-filter">
+                        <option value="all">Todos los pagos</option>
+                        <option value="paid">Pagados</option>
+                        <option value="pending">Pendientes de pago, incluidos abonos</option>
+                    </select>
+                </div>
+                <div class="ship-order-filters ship-pill-scroll" role="group" aria-label="Filtrar pedidos por estado de envío">
                     <button type="button" class="ship-filter-pill is-without-label" :class="{ active: orderFilter === 'without_label' }" @click="orderFilter = 'without_label'">
                         Sin etiqueta ({{ orderCounts.without_label }})
                     </button>
@@ -1199,13 +1246,6 @@ onUnmounted(() => {
                         Todos ({{ orderCounts.all }})
                     </button>
                 </div>
-                <label for="ship-payment-filter">Estado de pago</label>
-                <select id="ship-payment-filter" v-model="paymentFilter" class="ship-payment-filter">
-                    <option value="all">Todos los pagos</option>
-                    <option value="paid">Pagados</option>
-                    <option value="pending">Pendientes de pago, incluidos abonos</option>
-                </select>
-                <input v-model="orderSearch" type="search" placeholder="Buscar pedido o cliente…" @input="loadPendingOrders" />
                 <div v-if="!pendingOrders.length" class="muted ship-empty">No hay pedidos en este filtro. Puedes cambiar de filtro o crear un envío manual.</div>
                 <div v-else class="ship-order-list">
                     <button
@@ -1248,8 +1288,13 @@ onUnmounted(() => {
             </section>
 
             <section class="panel ship-form-col">
+                <div class="ship-mobile-back">
+                    <button type="button" class="button secondary" @click="mobileShowForm = false">← Pedidos</button>
+                    <strong>{{ selectedOrderId ? `Pedido #${pendingOrders.find(o => o.id === selectedOrderId)?.number || selectedOrderId}` : 'Envío manual' }}</strong>
+                </div>
+
                 <div v-if="!settings?.active_key_configured" class="notice">
-                    Todavía no has guardado tu <strong>API Key de EasyPost</strong>. Ve a la pestaña <strong>Configuración EasyPost</strong>, pega tu Test API Key y pulsa Guardar.
+                    Todavía no has guardado tu <strong>API Key de EasyPost</strong>. Ve a <strong>⚙️ Config</strong>, pega tu API Key y pulsa Guardar.
                 </div>
 
                 <!-- Purchased label result -->
@@ -1274,7 +1319,7 @@ onUnmounted(() => {
                     </div>
                 </article>
 
-                <div class="ship-customer-picker">
+                <div v-if="!selectedOrderId" class="ship-customer-picker">
                     <label>
                         Seleccionar cliente (autocompleta su dirección)
                         <input
@@ -1292,7 +1337,7 @@ onUnmounted(() => {
                             :key="c.id"
                             type="button"
                             class="ship-customer-option"
-                            @click="pickCustomerForShipping(c)"
+                            @click="pickCustomerForShipping(c); editingAddress = !hasCompleteAddress"
                         >
                             <strong>{{ c.full_name }}</strong>
                             <small class="muted">{{ c.phone || 'Sin teléfono' }} · {{ c.shipping_address?.line1 || c.address || 'Sin dirección' }}</small>
@@ -1300,82 +1345,117 @@ onUnmounted(() => {
                     </div>
                 </div>
 
-                <div class="ship-col-head">
-                    <h3>{{ selectedOrderId ? `Destino del pedido #${pendingOrders.find(o => o.id === selectedOrderId)?.number || selectedOrderId}` : 'Dirección de destino' }}</h3>
-                    <div class="ship-actions-row">
-                        <button type="button" class="button secondary" @click="pasteToAddress">
-                            📋 Pegar dirección
-                        </button>
-                        <button
-                            v-if="selectedCustomerId && !oneTimeAddress"
-                            type="button"
-                            class="button secondary"
-                            :disabled="generatingAddressLink"
-                            @click="requestAddressByWhatsApp"
-                        >
-                            {{ generatingAddressLink ? 'Generando…' : 'Pedir dirección por WhatsApp' }}
-                        </button>
-                        <button v-if="canCreate" type="button" class="button secondary" :disabled="busy || !settings?.active_key_configured || !toAddress.street1" @click="verifyRecipientAddress">
-                            Verificar dirección
-                        </button>
-                    </div>
-                </div>
-                <label v-if="canCreate && selectedOrderId && !selectedExistingLabel" class="check-label ship-one-time-address">
-                    <input v-model="oneTimeAddress" type="checkbox" :disabled="busy || generatingAddressLink" @change="toggleOneTimeAddress" />
-                    Usar otra dirección solo para este pedido
-                </label>
-                <p v-if="oneTimeAddress" class="muted">Escribe o pega el destino. La dirección habitual de la clienta no cambiará.</p>
-                <div v-if="addressLinkResult" class="ship-addr-link-box">
-                    <strong>Enlace de dirección listo para {{ addressLinkResult.customer_name }}</strong>
-                    <div class="ship-actions-row">
-                        <a :href="addressLinkResult.whatsapp_url" target="_blank" rel="noopener noreferrer" class="button primary">Abrir WhatsApp</a>
-                        <button type="button" class="button secondary" @click="copyText(addressLinkResult.url, 'Enlace de dirección')">Copiar enlace</button>
-                        <button type="button" class="button secondary" :disabled="busy" @click="reloadSelectedCustomer">Recargar dirección del cliente</button>
-                    </div>
-                </div>
-                <p v-if="addressVerified === true" class="notice success">Dirección verificada por EasyPost.</p>
-                <p v-else-if="addressVerified === false" class="notice error">Observaciones: {{ addressWarnings.join(' · ') || 'Verifica calle y código postal.' }}</p>
-
-                <div class="ship-grid-2">
-                    <label>Nombre destinatario<input v-model="toAddress.name" maxlength="120" required /></label>
-                    <label>Teléfono
-                        <div class="ship-inline-copy">
-                            <input v-model="toAddress.phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+1..." @paste="onPhonePaste($event, toAddress)" />
-                            <button type="button" class="button secondary ship-paste-mini" @click="pastePhoneInto(toAddress)">📋 Pegar</button>
+                <!-- Destination Card (Summary when complete, full form when editing or missing) -->
+                <div class="ship-section-card">
+                    <div class="ship-col-head">
+                        <div class="ship-dest-summary">
+                            <h3>{{ selectedOrderId ? `Destino · Pedido #${pendingOrders.find(o => o.id === selectedOrderId)?.number || selectedOrderId}` : 'Dirección de destino' }}</h3>
+                            <template v-if="hasCompleteAddress && !editingAddress && !oneTimeAddress">
+                                <p class="ship-dest-name">{{ toAddress.name }}<template v-if="toAddress.phone"> · {{ toAddress.phone }}</template></p>
+                                <p class="muted ship-empty">{{ [toAddress.street1, toAddress.street2, toAddress.city, toAddress.state, toAddress.zip, toAddress.country].filter(Boolean).join(', ') }}</p>
+                            </template>
                         </div>
-                    </label>
-                    <label class="ship-span-2">Calle y número (Street 1)<input v-model="toAddress.street1" maxlength="160" required @paste="onToStreetPaste" /></label>
-                    <label>Apt / Unidad (Street 2)<input v-model="toAddress.street2" maxlength="160" /></label>
-                    <label>Ciudad<input v-model="toAddress.city" maxlength="120" required /></label>
-                    <label>Estado<input v-model="toAddress.state" maxlength="60" placeholder="NY, FL, NJ…" required /></label>
-                    <label>Código postal (ZIP)<input v-model="toAddress.zip" maxlength="30" required /></label>
-                    <label>País<input v-model="toAddress.country" maxlength="10" placeholder="US" required /></label>
-                    <label>Correo<input v-model="toAddress.email" type="email" maxlength="190" /></label>
+                        <div class="ship-actions-row">
+                            <button v-if="hasCompleteAddress" type="button" class="button secondary ship-compact-btn" @click="editingAddress = !editingAddress">
+                                {{ editingAddress ? 'Ocultar campos' : 'Editar' }}
+                            </button>
+                            <button type="button" class="button secondary ship-compact-btn" @click="pasteToAddress">
+                                📋 Pegar
+                            </button>
+                            <button
+                                v-if="selectedCustomerId && !oneTimeAddress"
+                                type="button"
+                                class="button secondary ship-compact-btn"
+                                :disabled="generatingAddressLink"
+                                @click="requestAddressByWhatsApp"
+                            >
+                                {{ generatingAddressLink ? 'Generando…' : '💬 WhatsApp' }}
+                            </button>
+                            <button v-if="canCreate" type="button" class="button secondary ship-compact-btn" :disabled="busy || !settings?.active_key_configured || !toAddress.street1" @click="verifyRecipientAddress">
+                                ✓ Verificar
+                            </button>
+                        </div>
+                    </div>
+
+                    <div v-if="addressLinkResult" class="ship-addr-link-box">
+                        <strong>Enlace de dirección listo para {{ addressLinkResult.customer_name }}</strong>
+                        <div class="ship-actions-row">
+                            <a :href="addressLinkResult.whatsapp_url" target="_blank" rel="noopener noreferrer" class="button primary">Abrir WhatsApp</a>
+                            <button type="button" class="button secondary" @click="copyText(addressLinkResult.url, 'Enlace de dirección')">Copiar enlace</button>
+                            <button type="button" class="button secondary" :disabled="busy" @click="reloadSelectedCustomer">Recargar dirección</button>
+                        </div>
+                    </div>
+                    <p v-if="addressVerified === true" class="notice success">Dirección verificada por EasyPost.</p>
+                    <p v-else-if="addressVerified === false" class="notice error">Observaciones: {{ addressWarnings.join(' · ') || 'Verifica calle y código postal.' }}</p>
+
+                    <template v-if="!hasCompleteAddress || editingAddress || oneTimeAddress">
+                        <label v-if="canCreate && selectedOrderId && !selectedExistingLabel" class="check-label ship-one-time-address">
+                            <input v-model="oneTimeAddress" type="checkbox" :disabled="busy || generatingAddressLink" @change="toggleOneTimeAddress" />
+                            Usar otra dirección solo para este pedido
+                        </label>
+                        <p v-if="oneTimeAddress" class="muted ship-empty">Escribe o pega el destino. La dirección habitual de la clienta no cambiará.</p>
+
+                        <div class="ship-grid-2">
+                            <label>Nombre destinatario<input v-model="toAddress.name" maxlength="120" required /></label>
+                            <label>Teléfono
+                                <div class="ship-inline-copy">
+                                    <input v-model="toAddress.phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+1..." @paste="onPhonePaste($event, toAddress)" />
+                                    <button type="button" class="button secondary ship-paste-mini" @click="pastePhoneInto(toAddress)">📋 Pegar</button>
+                                </div>
+                            </label>
+                            <label class="ship-span-2">Calle y número (Street 1)<input v-model="toAddress.street1" maxlength="160" required @paste="onToStreetPaste" /></label>
+                            <label>Apt / Unidad (Street 2)<input v-model="toAddress.street2" maxlength="160" /></label>
+                            <label>Ciudad<input v-model="toAddress.city" maxlength="120" required /></label>
+                            <label>Estado<input v-model="toAddress.state" maxlength="60" placeholder="NY, FL, NJ…" required /></label>
+                            <label>Código postal (ZIP)<input v-model="toAddress.zip" maxlength="30" required /></label>
+                            <label>País<input v-model="toAddress.country" maxlength="10" placeholder="US" required /></label>
+                            <label>Correo<input v-model="toAddress.email" type="email" maxlength="190" /></label>
+                        </div>
+                    </template>
                 </div>
 
-                <h3>Paquete y peso</h3>
-                <div class="ship-grid-5">
-                    <label v-if="settings?.package_presets?.length" class="ship-span-5">
-                        Paquete predefinido
-                        <select :value="selectedPresetId" @change="applyPreset(($event.target as HTMLSelectElement).value)">
-                            <option v-for="p in settings.package_presets" :key="p.id" :value="p.id">
-                                {{ p.name }} ({{ p.length }}×{{ p.width }}×{{ p.height }} in · {{ formatWeightLb(p.weight_oz) }})
-                            </option>
-                        </select>
-                    </label>
-                    <label>Largo (in)<input v-model.number="parcel.length" type="number" step="0.1" min="0.1" /></label>
-                    <label>Ancho (in)<input v-model.number="parcel.width" type="number" step="0.1" min="0.1" /></label>
-                    <label>Alto (in)<input v-model.number="parcel.height" type="number" step="0.1" min="0.1" /></label>
-                    <label>Peso (lb)<input v-model.number="parcel.weight_lb" type="number" step="0.1" min="0" placeholder="Ej. 1.5" /></label>
-                    <label>Onzas extra (oz)<input v-model.number="parcel.weight_oz_extra" type="number" step="0.1" min="0" placeholder="0" /></label>
+                <!-- Package & Weight Card -->
+                <div class="ship-section-card">
+                    <h3>Paquete y peso</h3>
+                    <div v-if="settings?.package_presets?.length" class="ship-preset-chips ship-pill-scroll" role="group" aria-label="Paquetes predefinidos">
+                        <button
+                            v-for="p in settings.package_presets"
+                            :key="p.id"
+                            type="button"
+                            class="ship-filter-pill"
+                            :class="{ active: selectedPresetId === p.id }"
+                            @click="applyPreset(p.id)"
+                        >
+                            {{ p.name }} ({{ p.length }}×{{ p.width }})
+                        </button>
+                    </div>
+                    <div class="ship-weight-row">
+                        <label class="ship-weight-label">
+                            <span>Peso (lb)</span>
+                            <div class="ship-stepper">
+                                <button type="button" class="button secondary ship-step-btn" @click="stepWeightLb(-0.5)">−</button>
+                                <input v-model.number="parcel.weight_lb" type="number" step="0.1" min="0" placeholder="Ej. 1.5" />
+                                <button type="button" class="button secondary ship-step-btn" @click="stepWeightLb(0.5)">+</button>
+                            </div>
+                        </label>
+                        <button type="button" class="text-button" @click="showAdvancedDims = !showAdvancedDims">
+                            {{ showAdvancedDims ? '▾ Ocultar medidas y oz' : '▸ Medidas exactas y onzas' }}
+                        </button>
+                    </div>
+                    <div v-if="showAdvancedDims" class="ship-grid-4">
+                        <label>Largo (in)<input v-model.number="parcel.length" type="number" step="0.1" min="0.1" /></label>
+                        <label>Ancho (in)<input v-model.number="parcel.width" type="number" step="0.1" min="0.1" /></label>
+                        <label>Alto (in)<input v-model.number="parcel.height" type="number" step="0.1" min="0.1" /></label>
+                        <label>Onzas extra (oz)<input v-model.number="parcel.weight_oz_extra" type="number" step="0.1" min="0" placeholder="0" /></label>
+                    </div>
+                    <p class="muted ship-empty">Total: <strong>{{ (totalParcelOz / 16).toFixed(2) }} lb</strong> ({{ totalParcelOz }} oz) · {{ parcel.length }}×{{ parcel.width }}×{{ parcel.height }} in</p>
                 </div>
-                <p class="muted ship-empty">Peso total enviado a EasyPost: <strong>{{ (totalParcelOz / 16).toFixed(2) }} lb</strong> ({{ totalParcelOz }} oz).</p>
 
-                <div class="ship-actions-row">
+                <div class="ship-actions-row ship-cta-bar">
                     <button
                         v-if="canCreate"
                         type="button"
-                        class="button primary"
+                        class="button primary ship-cta-main"
                         :disabled="busy || (settings?.mode === 'production' && !!selectedExistingLabel) || !settings?.active_key_configured || !toAddress.name || !toAddress.street1 || !toAddress.city || !toAddress.state || !toAddress.zip"
                         @click="quoteRates"
                     >
@@ -1391,15 +1471,15 @@ onUnmounted(() => {
                 <section v-if="quotedRates.length" class="ship-rates" aria-label="Tarifas disponibles">
                     <h3>Tarifas disponibles ({{ quotedShipment?.mode === 'production' ? 'Producción' : 'Modo Pruebas' }})</h3>
                     <div class="ship-rate-list">
-                        <article v-for="rate in quotedRates" :key="rate.id" class="ship-rate-card">
+                        <article v-for="(rate, rIdx) in quotedRates" :key="rate.id" class="ship-rate-card" :class="{ 'is-best': rIdx === 0 }">
                             <div class="ship-rate-info">
-                                <strong>{{ rate.carrier }} · {{ rate.service }}</strong>
+                                <strong>{{ rate.carrier }} · {{ rate.service }} <span v-if="rIdx === 0" class="ship-mini-pill is-prod">Más económica</span></strong>
                                 <small class="muted">{{ rate.delivery_days ? `Entrega estimada: ${rate.delivery_days} ${rate.delivery_days === 1 ? 'día' : 'días'}` : 'Plazo según carrier' }}</small>
                             </div>
                             <div class="ship-rate-buy">
                                 <strong class="ship-price">{{ amount(rate.rate, rate.currency) }}</strong>
                                 <button type="button" class="button primary" :disabled="busy" @click="buyLabel(rate)">
-                                    Comprar etiqueta
+                                    Comprar · {{ amount(rate.rate, rate.currency) }}
                                 </button>
                             </div>
                         </article>
@@ -1410,27 +1490,35 @@ onUnmounted(() => {
 
         <!-- TAB 2: History & Tracking -->
         <section v-else-if="activeTab === 'history'" class="panel ship-history">
-            <div class="ship-order-filters" role="group" aria-label="Filtro de impresión de etiquetas">
-                <button
-                    type="button"
-                    class="ship-filter-pill"
-                    :class="{ active: historyPrintStatus === 'unprinted' }"
-                    @click="historyPrintStatus = 'unprinted'"
-                >
-                    Etiquetas sin imprimir
-                </button>
-                <button
-                    type="button"
-                    class="ship-filter-pill"
-                    :class="{ active: historyPrintStatus === 'all' }"
-                    @click="historyPrintStatus = 'all'"
-                >
-                    Todas
-                </button>
+            <div class="ship-history-topbar">
+                <div class="ship-order-filters" role="group" aria-label="Filtro de impresión de etiquetas">
+                    <button
+                        type="button"
+                        class="ship-filter-pill"
+                        :class="{ active: historyPrintStatus === 'unprinted' }"
+                        @click="historyPrintStatus = 'unprinted'"
+                    >
+                        Sin imprimir
+                    </button>
+                    <button
+                        type="button"
+                        class="ship-filter-pill"
+                        :class="{ active: historyPrintStatus === 'all' }"
+                        @click="historyPrintStatus = 'all'"
+                    >
+                        Todas
+                    </button>
+                </div>
+                <div class="ship-search-row ship-history-search">
+                    <input v-model="historySearch" type="search" placeholder="Buscar tracking, carrier o clienta…" @keyup.enter="loadHistory(1)" />
+                    <button type="button" class="button secondary ship-filter-toggle" :aria-expanded="showHistoryFilters" @click="showHistoryFilters = !showHistoryFilters">
+                        Filtros{{ activeHistoryFilterCount ? ` (${activeHistoryFilterCount})` : '' }} ▾
+                    </button>
+                    <button type="button" class="button secondary ship-compact-btn" :disabled="loading" @click="loadHistory(1)">Buscar</button>
+                </div>
             </div>
 
-            <div class="ship-history-filters">
-                <input v-model="historySearch" type="search" placeholder="Buscar tracking, carrier o cliente…" @keyup.enter="loadHistory(1)" />
+            <div v-if="showHistoryFilters" class="ship-history-filters ship-collapsible-box">
                 <select v-model="historyStatus">
                     <option value="">Todas las etiquetas</option>
                     <option value="purchased">Compradas</option>
@@ -1459,7 +1547,6 @@ onUnmounted(() => {
                     <option value="test">Solo Pruebas</option>
                     <option value="production">Solo Producción</option>
                 </select>
-                <button type="button" class="button secondary" :disabled="loading" @click="loadHistory(1)">Buscar</button>
             </div>
 
             <div v-if="batchPdfUrl" class="ship-purchased-box" role="status">
@@ -1744,9 +1831,28 @@ onUnmounted(() => {
 .ship-rates { display: grid; gap: 10px; padding-top: 8px; border-top: 1px solid #ece7f5; }
 .ship-rate-list { display: grid; gap: 8px; }
 .ship-rate-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-radius: 12px; border: 1px solid #e4def2; background: #fcfbff; }
+.ship-rate-card.is-best { border-color: #9ddcb9; background: #f2fbf6; }
 .ship-rate-info { display: grid; gap: 2px; min-width: 0; }
 .ship-rate-buy { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.ship-history-filters { display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr)) auto; gap: 10px; }
+.ship-search-row { display: flex; align-items: center; gap: 8px; }
+.ship-search-row input { flex: 1; min-width: 0; }
+.ship-filter-toggle, .ship-compact-btn { white-space: nowrap; flex-shrink: 0; min-height: 38px; padding: 6px 12px; font-size: 13px; }
+.ship-collapsible-box { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: #faf8ff; border: 1px solid #e6dff6; }
+.ship-pill-scroll { flex-wrap: wrap; }
+.ship-pill-scroll::-webkit-scrollbar { display: none; }
+.ship-mobile-back { display: none; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid #ece7f5; }
+.ship-section-card { display: grid; gap: 10px; padding: 14px; border-radius: 14px; background: #fcfbff; border: 1px solid #e9e3f5; }
+.ship-dest-summary { display: grid; gap: 2px; min-width: 0; }
+.ship-dest-name { margin: 2px 0 0; font-size: 14px; font-weight: 650; color: #2f2544; }
+.ship-preset-chips { display: flex; gap: 8px; }
+.ship-weight-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ship-weight-label { display: grid; gap: 5px; margin: 0; font-size: 13px; color: #4d4264; }
+.ship-stepper { display: flex; align-items: center; gap: 6px; }
+.ship-stepper input { width: 88px; text-align: center; font-weight: 700; }
+.ship-step-btn { min-width: 40px; min-height: 40px; padding: 0; font-size: 18px; font-weight: 700; }
+.ship-history-topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ship-history-search { flex: 1; min-width: min(100%, 260px); }
+.ship-history-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .ship-history-choice .basket-number { font-size: 1.1rem; }
 .ship-history-card h3 { scroll-margin-top: 6rem; }
 .ship-history-card { display: grid; gap: 8px; padding: 14px; border-radius: 12px; border: 1px solid #e6e0f2; background: #fff; }
@@ -1762,13 +1868,21 @@ onUnmounted(() => {
 .ship-paste-mini { white-space: nowrap; flex-shrink: 0; padding-inline: 10px; }
 .ship-batch-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px; background: #faf8ff; border: 1px solid #e6dff6; }
 .ship-history-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
-.ship-batch-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 650; color: #532ea8; background: #f2ebff; padding: 3px 8px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
-.ship-batch-check input { margin: 0; accent-color: #6435ed; width: 15px; height: 15px; }
+.ship-batch-check { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; font-size: 12px; font-weight: 650; color: #532ea8; background: #f2ebff; padding: 3px 9px; border-radius: 999px; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+.ship-batch-check input { margin: 0; accent-color: #6435ed; width: 15px; height: 15px; flex-shrink: 0; }
 .ship-printed-tag { display: inline-flex; align-items: center; font-size: 11px; font-weight: 700; color: #206b47; background: #eef9f3; border: 1px solid #c7ead8; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
 .ship-pagination { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
 .ship-empty { font-size: 13px; }
 @media (max-width: 900px) {
+    .ship-pill-scroll { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
     .ship-workspace { grid-template-columns: minmax(0, 1fr); }
+    .ship-workspace:not(.is-mobile-form) .ship-form-col { display: none; }
+    .ship-workspace.is-mobile-form .ship-orders-col { display: none; }
+    .ship-mobile-back { display: flex; }
+    .ship-order-list { max-height: none; }
+    .ship-cta-bar { position: sticky; bottom: 8px; z-index: 5; background: rgba(255, 255, 255, 0.96); padding: 8px; border-radius: 12px; box-shadow: 0 6px 20px rgba(47, 37, 68, 0.12); }
+    .ship-cta-main { width: 100%; }
+    .ship-batch-bar { position: sticky; bottom: 8px; z-index: 5; box-shadow: 0 6px 20px rgba(47, 37, 68, 0.12); }
     .ship-grid-2, .ship-grid-4, .ship-grid-5, .ship-preset-row, .ship-history-filters { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
