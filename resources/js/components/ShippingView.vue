@@ -237,8 +237,14 @@ const historySearch = ref('');
 const historyPage = ref(1);
 const historyLastPage = ref(1);
 
+const DISPATCHED_TRACKING_STATUSES = new Set(['in_transit', 'out_for_delivery', 'delivered', 'available_for_pickup', 'return_to_sender']);
+
+function isShipmentPrinted(shipment: ShipmentRecord): boolean {
+    return Boolean(shipment.printed_at || (shipment.tracking_status && DISPATCHED_TRACKING_STATUSES.has(shipment.tracking_status)));
+}
+
 const selectedHistoryShipment = computed(() => shipments.value.find(shipment => shipment.id === selectedHistoryId.value));
-const printableShipments = computed(() => shipments.value.filter(s => s.status === 'purchased' && Boolean(s.label_url) && !s.printed_at));
+const printableShipments = computed(() => shipments.value.filter(s => s.status === 'purchased' && Boolean(s.label_url) && !isShipmentPrinted(s)));
 
 function toggleLabelSelection(id: number) {
     const idx = selectedLabelIds.value.indexOf(id);
@@ -703,6 +709,9 @@ async function loadSettings(autoSwitchTab = false) {
     try {
         const res = (await api.get(`${root.value}/settings`)).data.data as ShippingSettingsData;
         settings.value = res;
+        if (autoSwitchTab && res.mode === 'production' && historyMode.value === '') {
+            historyMode.value = 'production';
+        }
         settingsForm.value = {
             mode: res.mode,
             test_api_key: '',
@@ -1459,7 +1468,7 @@ onUnmounted(() => {
                     >
                         <div class="ship-history-card-top">
                             <small>{{ shipment.mode === 'production' ? 'Producción' : 'Pruebas' }} · Etiqueta #{{ shipment.id }}</small>
-                            <label v-if="shipment.status === 'purchased' && shipment.label_url && !shipment.printed_at" class="ship-batch-check" @click.stop>
+                            <label v-if="shipment.status === 'purchased' && shipment.label_url && !isShipmentPrinted(shipment)" class="ship-batch-check" @click.stop>
                                 <input
                                     type="checkbox"
                                     :checked="selectedLabelIds.includes(shipment.id)"
@@ -1467,7 +1476,7 @@ onUnmounted(() => {
                                 />
                                 <span>Imprimir</span>
                             </label>
-                            <span v-else-if="shipment.printed_at" class="ship-printed-tag">Impresa</span>
+                            <span v-else-if="isShipmentPrinted(shipment)" class="ship-printed-tag">Impresa</span>
                         </div>
                         <strong class="basket-number">{{ shipmentReference(shipment) }}</strong>
                         <small v-if="shipment.order?.created_at" class="muted">
@@ -1504,14 +1513,14 @@ onUnmounted(() => {
                         Destino de la etiqueta: {{ [selectedHistoryShipment.to_address.street1, selectedHistoryShipment.to_address.street2, selectedHistoryShipment.to_address.city, selectedHistoryShipment.to_address.state, selectedHistoryShipment.to_address.zip, selectedHistoryShipment.to_address.country].filter(Boolean).join(', ') }}
                     </p>
                     <div class="ship-actions-row">
-                        <a v-if="selectedHistoryShipment.label_url && !selectedHistoryShipment.printed_at" :href="selectedHistoryShipment.label_url" target="_blank" rel="noopener noreferrer" class="button primary" @click="markShipmentPrinted(selectedHistoryShipment)">Etiqueta 4×6</a>
+                        <a v-if="selectedHistoryShipment.label_url && !isShipmentPrinted(selectedHistoryShipment)" :href="selectedHistoryShipment.label_url" target="_blank" rel="noopener noreferrer" class="button primary" @click="markShipmentPrinted(selectedHistoryShipment)">Etiqueta 4×6</a>
                         <a v-if="selectedHistoryShipment.tracker_public_url" :href="selectedHistoryShipment.tracker_public_url" target="_blank" rel="noopener noreferrer" class="button secondary">Abrir rastreo</a>
                         <button v-if="selectedHistoryShipment.tracking_code" type="button" class="button secondary" @click="copyText(selectedHistoryShipment.tracking_code, 'Rastreo')">Copiar rastreo</button>
                         <button v-if="selectedHistoryShipment.tracking_code" type="button" class="button secondary" @click="openWhatsAppTracking(selectedHistoryShipment)">WhatsApp</button>
                         <button v-if="selectedHistoryShipment.status === 'purchased' || selectedHistoryShipment.refund_status === 'submitted'" type="button" class="button secondary" :disabled="busy" @click="refreshTracking(selectedHistoryShipment)">Actualizar estado</button>
                         <button v-if="selectedHistoryShipment.status === 'purchasing' && canCreate" type="button" class="button secondary" :disabled="busy" @click="recoverLabel(selectedHistoryShipment)">Consultar compra</button>
                         <button v-if="selectedHistoryShipment.status === 'purchased' && selectedHistoryShipment.refund_status !== 'submitted' && canCreate" type="button" class="button secondary" :disabled="busy" @click="refundShipment(selectedHistoryShipment)">Reembolsar</button>
-                        <button v-if="selectedHistoryShipment.status === 'purchased' && selectedHistoryShipment.label_url && selectedHistoryShipment.printed_at" type="button" class="button secondary" :disabled="printingBatch" @click="reprintShipment(selectedHistoryShipment)">
+                        <button v-if="selectedHistoryShipment.status === 'purchased' && selectedHistoryShipment.label_url && isShipmentPrinted(selectedHistoryShipment)" type="button" class="button secondary" :disabled="printingBatch" @click="reprintShipment(selectedHistoryShipment)">
                             {{ printingBatch ? 'Preparando…' : '🖨 Reimprimir' }}
                         </button>
                     </div>

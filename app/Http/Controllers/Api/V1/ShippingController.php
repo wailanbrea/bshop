@@ -385,9 +385,12 @@ class ShippingController extends Controller
             $query->whereRaw("carrier LIKE ? ESCAPE '!'", [$pattern]);
         }
         if ($printStatus === 'unprinted') {
-            $query->whereNull('printed_at');
+            $query->whereNull('printed_at')
+                ->where(fn ($w) => $w->whereNull('tracking_status')
+                    ->orWhereNotIn('tracking_status', Shipment::DISPATCHED_TRACKING_STATUSES));
         } elseif ($printStatus === 'printed') {
-            $query->whereNotNull('printed_at');
+            $query->where(fn ($w) => $w->whereNotNull('printed_at')
+                ->orWhereIn('tracking_status', Shipment::DISPATCHED_TRACKING_STATUSES));
         }
         if ($q !== '') {
             $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q).'%';
@@ -877,7 +880,9 @@ class ShippingController extends Controller
             ->orderByDesc('id');
 
         if (! $allowReprint) {
-            $query->whereNull('printed_at');
+            $query->whereNull('printed_at')
+                ->where(fn ($w) => $w->whereNull('tracking_status')
+                    ->orWhereNotIn('tracking_status', Shipment::DISPATCHED_TRACKING_STATUSES));
         }
 
         $shipments = $query->get();
@@ -1004,7 +1009,9 @@ class ShippingController extends Controller
             ->orderByDesc('id');
 
         if (! $allowReprint) {
-            $query->whereNull('printed_at');
+            $query->whereNull('printed_at')
+                ->where(fn ($w) => $w->whereNull('tracking_status')
+                    ->orWhereNotIn('tracking_status', Shipment::DISPATCHED_TRACKING_STATUSES));
         }
 
         $shipments = $query->get();
