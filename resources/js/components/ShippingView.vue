@@ -1562,16 +1562,21 @@ onUnmounted(() => {
                 </div>
             </div>
 
-            <div v-if="printableShipments.length || selectedLabelIds.length" class="ship-batch-bar">
-                <button type="button" class="button secondary" :disabled="printingBatch || !printableShipments.length" @click="selectAllPrintableLabels">
-                    Seleccionar etiquetas de esta página ({{ printableShipments.length }})
-                </button>
-                <button v-if="selectedLabelIds.length" type="button" class="button secondary" :disabled="printingBatch" @click="clearLabelSelection">
-                    Limpiar selección
-                </button>
-                <button type="button" class="button primary" :disabled="printingBatch || !selectedLabelIds.length" @click="printSelectedLabels">
-                    {{ printingBatch ? 'Preparando etiquetas…' : `🖨 Imprimir etiquetas seleccionadas (${selectedLabelIds.length})` }}
-                </button>
+            <div class="ship-batch-bar">
+                <template v-if="printableShipments.length || selectedLabelIds.length">
+                    <button type="button" class="button secondary" :disabled="printingBatch || !printableShipments.length" @click="selectAllPrintableLabels">
+                        Seleccionar sin imprimir ({{ printableShipments.length }})
+                    </button>
+                    <button v-if="selectedLabelIds.length" type="button" class="button secondary" :disabled="printingBatch" @click="clearLabelSelection">
+                        Limpiar selección
+                    </button>
+                    <button type="button" class="button primary" :disabled="printingBatch || !selectedLabelIds.length" @click="printSelectedLabels">
+                        {{ printingBatch ? 'Preparando etiquetas…' : `🖨 Imprimir seleccionadas (${selectedLabelIds.length})` }}
+                    </button>
+                </template>
+                <span v-else class="muted ship-empty">
+                    No hay etiquetas nuevas sin imprimir en esta vista. Las etiquetas ya impresas se pueden reimprimir tocando el pedido → <strong>🖨 Reimprimir</strong>.
+                </span>
             </div>
 
             <p v-if="loading" class="muted">Cargando historial de envíos…</p>
