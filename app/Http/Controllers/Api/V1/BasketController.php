@@ -23,7 +23,7 @@ class BasketController extends Controller
             'filter' => ['nullable', 'in:all,open,without_deposit,invoiced,invoice_sent,paid,shipped'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'in:4,16,36'],
-            'week' => ['nullable', 'date_format:Y-m-d'],
+            'week' => ['nullable', 'regex:/^(current|\d{4}-\d{2}-\d{2})$/'],
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d'],
         ]);
@@ -45,7 +45,9 @@ class BasketController extends Controller
                 $query->where('orders.created_at', '<=', $toDb->format('Y-m-d H:i:s'));
             }
         } elseif (! empty($data['week'])) {
-            $weekRange = OperationalWeek::fromWeekKey($data['week']);
+            $weekRange = $data['week'] === 'current'
+                ? OperationalWeek::current()
+                : OperationalWeek::fromWeekKey($data['week']);
             $query->whereBetween('orders.created_at', [
                 $weekRange['start_db']->format('Y-m-d H:i:s'),
                 $weekRange['end_db']->format('Y-m-d H:i:s'),
@@ -146,7 +148,7 @@ class BasketController extends Controller
     public function dashboard(Request $request, StoreContext $context)
     {
         $data = $request->validate([
-            'week' => ['nullable', 'date_format:Y-m-d'],
+            'week' => ['nullable', 'regex:/^(current|\d{4}-\d{2}-\d{2})$/'],
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d'],
         ]);
@@ -177,7 +179,7 @@ class BasketController extends Controller
             $endDb = $endLocal->setTimezone($dbTz);
             $label = $startLocal->format('d/m/Y').' – '.$endLocal->format('d/m/Y');
         } else {
-            $selectedWeek = ! empty($data['week'])
+            $selectedWeek = (! empty($data['week']) && $data['week'] !== 'current')
                 ? OperationalWeek::fromWeekKey($data['week'], $tz)
                 : $currentWeek;
             $startLocal = $selectedWeek['start_local'];

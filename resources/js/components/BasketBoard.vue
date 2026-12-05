@@ -30,10 +30,14 @@ const root = computed(() => `/business/stores/${props.store?.id}`);
 const query = ref('');
 const filter = ref('all');
 const dashboardTick = ref(0);
-const periodFilter = ref<BasketPeriodFilter>({ enabled: true, mode: 'week' });
+const periodFilter = ref<BasketPeriodFilter>({ enabled: true, mode: 'week', week: 'current' });
 function onPeriodChange(next: BasketPeriodFilter) {
+    const prev = periodFilter.value;
+    const isInitialCurrentSync = prev.enabled && next.enabled && prev.mode === 'week' && prev.week === 'current' && next.mode === 'week' && Boolean(next.week);
     periodFilter.value = next;
-    load(1);
+    if (!isInitialCurrentSync) {
+        load(1);
+    }
 }
 type GridView = 2 | 4 | 6;
 const gridPreferenceKey = `bshop:basket-grid:${props.actorId}`;
