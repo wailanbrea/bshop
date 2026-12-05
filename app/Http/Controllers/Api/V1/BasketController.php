@@ -190,16 +190,50 @@ class BasketController extends Controller
         }
 
         $storeId = $context->store()->id;
-        $orders = SalesOrder::where('orders.store_id', $storeId)
+
+        // Last 8 operational weeks (Fri -> Thu 23:59)
+        $anchorWeek = $selectedWeek['start_local']->gt($currentWeek['start_local'])
+            ? $selectedWeek
+            : $currentWeek;
+        $trendWeeks = [];
+        for ($i = 7; $i >= 0; $i--) {
+            $wk = OperationalWeek::forDate($anchorWeek['start_local']->subWeeks($i), $tz);
+            $trendWeeks[$wk['week_key']] = [
+                'week_key' => $wk['week_key'],
+                'label' => $wk['label'],
+                'count' => 0,
+                'paid' => 0,
+                'shipped' => 0,
+                'total_amount' => '0.0000',
+                'is_selected' => $mode === 'week' && $wk['week_key'] === $selectedWeek['week_key'],
+                'is_current' => $wk['week_key'] === $currentWeek['week_key'],
+            ];
+        }
+        $firstTrendWeek = OperationalWeek::forDate($anchorWeek['start_local']->subWeeks(7), $tz);
+
+        // Single SQL query covering both the selected range and the 8-week trend (zero N+1!)
+        $fetchStartDb = $startDb->lt($firstTrendWeek['start_db']) ? $startDb : $firstTrendWeek['start_db'];
+        $fetchEndDb = $endDb->gt($anchorWeek['end_db']) ? $endDb : $anchorWeek['end_db'];
+
+        $baseQuery = DB::table('orders')
+            ->where('orders.store_id', $storeId)
             ->where('orders.order_kind', 'reservation')
             ->where('orders.status', '!=', 'cancelled')
             ->whereBetween('orders.created_at', [
-                $startDb->format('Y-m-d H:i:s'),
-                $endDb->format('Y-m-d H:i:s'),
+                $fetchStartDb->format('Y-m-d H:i:s'),
+                $fetchEndDb->format('Y-m-d H:i:s'),
             ])
             ->leftJoin('invoice_orders as source', 'source.order_id', '=', 'orders.id')
-            ->leftJoin('invoices as i', 'i.id', '=', 'source.invoice_id')
-            ->select('orders.*', 'i.id as invoice_id', 'i.status as invoice_status')
+            ->select(
+                'orders.id',
+                'orders.grand_total',
+                'orders.created_at',
+                'orders.closed_at',
+                'orders.shipped_at',
+                'source.invoice_id'
+            );
+
+        $rows = OrderSettlement::withPaymentAmounts($baseQuery)
             ->orderBy('orders.created_at')
             ->get();
 
@@ -226,95 +260,65 @@ class BasketController extends Controller
         $paidAmount = '0.0000';
         $pendingAmount = '0.0000';
 
-        foreach ($orders as $o) {
-            $invoiceId = $o->invoice_id ? (int) $o->invoice_id : null;
-            $position = OrderSettlement::position($o, $invoiceId);
-            $isPaid = OrderSettlement::isPaid($o, $invoiceId, $position['pending_total']);
-            $isShipped = (bool) $o->shipped_at;
-
-            $totalPackages++;
-            if ($isPaid) {
-                $paidPackages++;
-            }
-            if ($invoiceId !== null) {
-                $invoicedPackages++;
-            }
-            if ($isShipped) {
-                $shippedPackages++;
-            }
-            if (! $o->closed_at) {
-                $openPackages++;
-            }
-
-            $totalAmount = bcadd($totalAmount, $position['net_total'], 4);
-            $paidAmount = bcadd($paidAmount, $position['paid_total'], 4);
-            $pendingAmount = bcadd($pendingAmount, $position['pending_total'], 4);
-
-            $localDate = $o->created_at
-                ? CarbonImmutable::parse((string) $o->created_at, $dbTz)->setTimezone($tz)->format('Y-m-d')
-                : $startLocal->format('Y-m-d');
-            if (isset($dailyMap[$localDate])) {
-                $dailyMap[$localDate]['count']++;
-                if ($isPaid) {
-                    $dailyMap[$localDate]['paid']++;
-                }
-                if ($isShipped) {
-                    $dailyMap[$localDate]['shipped']++;
-                }
-                $dailyMap[$localDate]['total_amount'] = bcadd($dailyMap[$localDate]['total_amount'], $position['net_total'], 4);
-            }
-        }
-
-        // Last 8 operational weeks (Fri -> Thu 23:59)
-        $anchorWeek = $selectedWeek['start_local']->gt($currentWeek['start_local'])
-            ? $selectedWeek
-            : $currentWeek;
-        $trendWeeks = [];
-        for ($i = 7; $i >= 0; $i--) {
-            $wk = OperationalWeek::forDate($anchorWeek['start_local']->subWeeks($i), $tz);
-            $trendWeeks[$wk['week_key']] = [
-                'week_key' => $wk['week_key'],
-                'label' => $wk['label'],
-                'count' => 0,
-                'paid' => 0,
-                'shipped' => 0,
-                'total_amount' => '0.0000',
-                'is_selected' => $mode === 'week' && $wk['week_key'] === $selectedWeek['week_key'],
-                'is_current' => $wk['week_key'] === $currentWeek['week_key'],
-            ];
-        }
-        $firstTrendWeek = OperationalWeek::forDate($anchorWeek['start_local']->subWeeks(7), $tz);
-        $trendOrders = SalesOrder::where('orders.store_id', $storeId)
-            ->where('orders.order_kind', 'reservation')
-            ->where('orders.status', '!=', 'cancelled')
-            ->whereBetween('orders.created_at', [
-                $firstTrendWeek['start_db']->format('Y-m-d H:i:s'),
-                $anchorWeek['end_db']->format('Y-m-d H:i:s'),
-            ])
-            ->leftJoin('invoice_orders as source', 'source.order_id', '=', 'orders.id')
-            ->leftJoin('invoices as i', 'i.id', '=', 'source.invoice_id')
-            ->select('orders.*', 'i.id as invoice_id', 'i.status as invoice_status')
-            ->get();
-
-        foreach ($trendOrders as $o) {
+        foreach ($rows as $o) {
             $created = $o->created_at
                 ? CarbonImmutable::parse((string) $o->created_at, $dbTz)
                 : CarbonImmutable::now($dbTz);
-            $wkKey = OperationalWeek::forDate($created, $tz)['week_key'];
-            if (! isset($trendWeeks[$wkKey])) {
-                continue;
+            $netTotal = bcadd((string) ($o->net_total ?? $o->grand_total ?? '0'), '0', 4);
+            $paidTotal = bcadd((string) ($o->paid_total ?? '0'), '0', 4);
+            $pendingTotal = bcsub($netTotal, $paidTotal, 4);
+            if (bccomp($pendingTotal, '0', 4) < 0) {
+                $pendingTotal = '0.0000';
             }
             $invoiceId = $o->invoice_id ? (int) $o->invoice_id : null;
-            $position = OrderSettlement::position($o, $invoiceId);
-            $isPaid = OrderSettlement::isPaid($o, $invoiceId, $position['pending_total']);
-            $trendWeeks[$wkKey]['count']++;
-            if ($isPaid) {
-                $trendWeeks[$wkKey]['paid']++;
+            $isPaid = bccomp($paidTotal, $netTotal, 4) >= 0 && ($invoiceId !== null || bccomp((string) $o->grand_total, '0', 4) > 0);
+            $isShipped = (bool) $o->shipped_at;
+
+            if ($created->gte($startDb) && $created->lte($endDb)) {
+                $totalPackages++;
+                if ($isPaid) {
+                    $paidPackages++;
+                }
+                if ($invoiceId !== null) {
+                    $invoicedPackages++;
+                }
+                if ($isShipped) {
+                    $shippedPackages++;
+                }
+                if (! $o->closed_at) {
+                    $openPackages++;
+                }
+
+                $totalAmount = bcadd($totalAmount, $netTotal, 4);
+                $paidAmount = bcadd($paidAmount, $paidTotal, 4);
+                $pendingAmount = bcadd($pendingAmount, $pendingTotal, 4);
+
+                $localDate = $created->setTimezone($tz)->format('Y-m-d');
+                if (isset($dailyMap[$localDate])) {
+                    $dailyMap[$localDate]['count']++;
+                    if ($isPaid) {
+                        $dailyMap[$localDate]['paid']++;
+                    }
+                    if ($isShipped) {
+                        $dailyMap[$localDate]['shipped']++;
+                    }
+                    $dailyMap[$localDate]['total_amount'] = bcadd($dailyMap[$localDate]['total_amount'], $netTotal, 4);
+                }
             }
-            if ($o->shipped_at) {
-                $trendWeeks[$wkKey]['shipped']++;
+
+            if ($created->gte($firstTrendWeek['start_db']) && $created->lte($anchorWeek['end_db'])) {
+                $wkKey = OperationalWeek::forDate($created, $tz)['week_key'];
+                if (isset($trendWeeks[$wkKey])) {
+                    $trendWeeks[$wkKey]['count']++;
+                    if ($isPaid) {
+                        $trendWeeks[$wkKey]['paid']++;
+                    }
+                    if ($isShipped) {
+                        $trendWeeks[$wkKey]['shipped']++;
+                    }
+                    $trendWeeks[$wkKey]['total_amount'] = bcadd($trendWeeks[$wkKey]['total_amount'], $netTotal, 4);
+                }
             }
-            $trendWeeks[$wkKey]['total_amount'] = bcadd($trendWeeks[$wkKey]['total_amount'], $position['net_total'], 4);
         }
 
         return response()->json([
