@@ -174,4 +174,40 @@ class EasyPostClient
 
         return $json['postage_label']['label_url'] ?? null;
     }
+
+    public function createBatch(string $apiKey, array $easypostShipmentIds): array
+    {
+        $shipments = array_map(fn (string $id) => ['id' => $id], array_values($easypostShipmentIds));
+        $response = $this->client($apiKey)->post('/batches', [
+            'batch' => ['shipments' => $shipments],
+        ]);
+
+        return $this->unwrap($response, 'No se pudo agrupar el lote de etiquetas en EasyPost');
+    }
+
+    public function createPickup(string $apiKey, array $pickupPayload): array
+    {
+        $response = $this->client($apiKey)->post('/pickups', [
+            'pickup' => $pickupPayload,
+        ]);
+
+        return $this->unwrap($response, 'No se pudo cotizar la recogida (Pickup) en EasyPost');
+    }
+
+    public function buyPickup(string $apiKey, string $pickupId, string $carrier, string $service): array
+    {
+        $response = $this->client($apiKey)->post('/pickups/'.rawurlencode($pickupId).'/buy', [
+            'carrier' => $carrier,
+            'service' => $service,
+        ]);
+
+        return $this->unwrap($response, 'No se pudo confirmar la recogida (Pickup) en EasyPost');
+    }
+
+    public function cancelPickup(string $apiKey, string $pickupId): array
+    {
+        $response = $this->client($apiKey)->post('/pickups/'.rawurlencode($pickupId).'/cancel');
+
+        return $this->unwrap($response, 'No se pudo cancelar la recogida (Pickup) en EasyPost');
+    }
 }

@@ -29,6 +29,7 @@ use App\Http\Controllers\Api\V1\SalesControlController;
 use App\Http\Controllers\Api\V1\SalesController;
 use App\Http\Controllers\Api\V1\SalesReturnReceiptController;
 use App\Http\Controllers\Api\V1\ShippingController;
+use App\Http\Controllers\Api\V1\ShippingPickupController;
 use App\Http\Controllers\Api\V1\StoreController;
 use App\Http\Controllers\Api\V1\WarehouseController;
 use App\Http\Controllers\Api\V1\WeeklyAccountController;
@@ -187,6 +188,10 @@ Route::middleware(['auth:sanctum', 'active', 'auth.session'])->group(function ()
                 Route::post('shipments/{shipment}/mark-printed', [ShippingController::class, 'markPrinted'])->whereNumber('shipment')->middleware('can:sales.view');
                 Route::post('batch-labels', [ShippingController::class, 'batchLabels'])->middleware('can:sales.view');
                 Route::post('batch-labels/pdf', [ShippingController::class, 'batchLabelsPdf'])->middleware('can:sales.view');
+                Route::get('pickups', [ShippingPickupController::class, 'index'])->middleware('can:sales.view');
+                Route::post('pickups/quote', [ShippingPickupController::class, 'quote'])->middleware('can:sales.create');
+                Route::post('pickups/{pickup}/buy', [ShippingPickupController::class, 'buy'])->whereNumber('pickup')->middleware('can:sales.create');
+                Route::post('pickups/{pickup}/cancel', [ShippingPickupController::class, 'cancel'])->whereNumber('pickup')->middleware('can:sales.create');
             });
             Route::post('invoices/{invoice}/whatsapp', [WhatsAppInvoiceController::class, 'send'])->whereNumber('invoice')->middleware(['can:invoices.view', 'can:sales.create', 'throttle:60,1']);
             Route::get('whatsapp/automations', [WhatsAppAutomationController::class, 'show'])->middleware('can:sales.view');
