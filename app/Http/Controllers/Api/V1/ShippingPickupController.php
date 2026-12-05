@@ -12,6 +12,7 @@ use App\Models\Shipment;
 use App\Models\ShippingPickup;
 use App\Models\ShippingSetting;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 
@@ -29,14 +30,19 @@ class ShippingPickupController extends Controller
             ->limit(30)
             ->get();
 
-        // Eligible purchased labels with EasyPost shipment ID not yet delivered
-        $eligible = Shipment::with(['customer:id,full_name', 'order:id,basket_number'])
-            ->where('store_id', $storeId)
-            ->where('mode', $mode)
-            ->where('status', 'purchased')
-            ->whereNotNull('easypost_shipment_id')
-            ->where(fn ($q) => $q->whereNull('tracking_status')
-                ->orWhereNotIn('tracking_status', ['delivered', 'return_to_sender']))
+        $scheduledShipmentIds = ShippingPickup::where('store_id', $storeId)
+            ->where('status', 'scheduled')
+            ->pluck('shipment_ids')
+            ->flatten()
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        // Only labels still waiting to be picked up (pre_transit / unscanned, no refund, order not shipped, not already in a scheduled pickup)
+        $eligible = $this->eligibleShipmentsQuery($storeId, $mode, $scheduledShipmentIds)
+            ->with(['customer:id,full_name', 'order:id,basket_number'])
             ->orderByDesc('id')
             ->limit(50)
             ->get()
@@ -108,15 +114,22 @@ class ShippingPickupController extends Controller
         }
 
         $mode = $setting->mode === 'production' ? 'production' : 'test';
-        $shipments = Shipment::where('store_id', $storeId)
-            ->where('mode', $mode)
-            ->where('status', 'purchased')
-            ->whereNotNull('easypost_shipment_id')
+        $scheduledShipmentIds = ShippingPickup::where('store_id', $storeId)
+            ->where('status', 'scheduled')
+            ->pluck('shipment_ids')
+            ->flatten()
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $shipments = $this->eligibleShipmentsQuery($storeId, $mode, $scheduledShipmentIds)
             ->whereIn('id', $data['shipment_ids'])
             ->get();
 
         if ($shipments->isEmpty()) {
-            return response()->json(['message' => 'Selecciona al menos 1 etiqueta comprada válida para programar la recogida.'], 422);
+            return response()->json(['message' => 'Selecciona al menos 1 etiqueta pendiente de recogida (no recogida ni en tránsito).'], 422);
         }
 
         $carriers = $shipments->pluck('carrier')->filter()->unique()->values();
@@ -295,5 +308,23 @@ class ShippingPickupController extends Controller
         $audit->record('shipping.pickup.cancelled', $pickup, actor: $request->user());
 
         return response()->json(['data' => $pickup->fresh()]);
+    }
+
+    /**
+     * @param  array<int, int>  $excludeIds
+     */
+    private function eligibleShipmentsQuery(int $storeId, string $mode, array $excludeIds = []): Builder
+    {
+        return Shipment::query()
+            ->where('store_id', $storeId)
+            ->where('mode', $mode)
+            ->where('status', 'purchased')
+            ->whereNotNull('easypost_shipment_id')
+            ->where(fn (Builder $q) => $q->whereNull('tracking_status')
+                ->orWhereIn('tracking_status', ['unknown', 'pre_transit']))
+            ->where(fn (Builder $q) => $q->whereNull('refund_status')
+                ->orWhereNotIn('refund_status', ['submitted', 'refunded']))
+            ->whereDoesntHave('order', fn (Builder $o) => $o->whereNotNull('shipped_at'))
+            ->when($excludeIds !== [], fn (Builder $q) => $q->whereNotIn('id', $excludeIds));
     }
 }
