@@ -61,7 +61,7 @@ class DispatchWhatsAppExpiryWarnings extends Command
                     [
                         $customer?->full_name ?: ($order->customer_snapshot['full_name'] ?? 'Cliente'),
                         $ref,
-                        $store->name,
+                        BusinessProfile::current()->name ?: $store->name,
                         $totalStr,
                         $expiresFormatted,
                     ],

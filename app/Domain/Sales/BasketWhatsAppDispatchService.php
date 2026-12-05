@@ -177,7 +177,7 @@ final class BasketWhatsAppDispatchService
 
             $text = strtr($messageTemplate, [
                 '{cliente}' => $item['customer_name'],
-                '{tienda}' => $store->name,
+                '{tienda}' => BusinessProfile::current()->name ?: $store->name,
                 '{factura}' => $invoiceLabel,
                 '{total}' => $formattedTotal,
                 '{abonado}' => $formattedPaid,

@@ -330,7 +330,7 @@ final class WhatsAppTemplateDispatcher
             return;
         }
         $customer = Customer::withTrashed()->find($order->customer_id);
-        $storeName = Store::whereKey($order->store_id)->value('name') ?: BusinessProfile::current()->name;
+        $storeName = BusinessProfile::current()->name ?: Store::whereKey($order->store_id)->value('name') ?: 'KeylaShop';
         $ref = $order->basket_number ?: ('Pedido #'.$order->id);
         $this->sendTemplate(
             (int) $order->store_id,
@@ -360,7 +360,7 @@ final class WhatsAppTemplateDispatcher
             return;
         }
         $customer = Customer::withTrashed()->find($order->customer_id);
-        $storeName = Store::whereKey($order->store_id)->value('name') ?: BusinessProfile::current()->name;
+        $storeName = BusinessProfile::current()->name ?: Store::whereKey($order->store_id)->value('name') ?: 'KeylaShop';
         $ref = $order->basket_number ?: ('#'.$order->id);
         $this->sendTemplate(
             (int) $order->store_id,
@@ -418,7 +418,7 @@ final class WhatsAppTemplateDispatcher
             [
                 $customer->full_name,
                 $this->formatMoney($pendingTotal, $currency),
-                $store->name,
+                BusinessProfile::current()->name ?: $store->name,
                 $reference,
             ],
             entityType: 'customer',
@@ -443,7 +443,7 @@ final class WhatsAppTemplateDispatcher
             'catalog_link',
             $customer->phone,
             $rule['template'],
-            [$customer->full_name, $store->name, $shareUrl, $expFormatted],
+            [$customer->full_name, BusinessProfile::current()->name ?: $store->name, $shareUrl, $expFormatted],
             entityType: 'customer',
             entityId: $customer->id,
         );
@@ -602,7 +602,7 @@ final class WhatsAppTemplateDispatcher
             [
                 $customer?->full_name ?: 'Cliente',
                 $weekly->period_start.' al '.$weekly->period_end,
-                $store->name,
+                BusinessProfile::current()->name ?: $store->name,
                 $this->formatMoney((string) $invoice->grand_total, $invoice->currency),
                 $this->formatMoney($paid, $invoice->currency),
                 $this->formatMoney($pending, $invoice->currency),
@@ -636,7 +636,7 @@ final class WhatsAppTemplateDispatcher
         if (! $variant) {
             return;
         }
-        $storeName = Store::whereKey($storeId)->value('name') ?: 'BShop';
+        $storeName = BusinessProfile::current()->name ?: Store::whereKey($storeId)->value('name') ?: 'BShop';
         $warehouseName = DB::table('warehouses')->where('id', $warehouseId)->value('name') ?: 'Almacén';
         $qty = rtrim(rtrim(bcadd($available, '0', 4), '0'), '.') ?: '0';
 
@@ -695,7 +695,7 @@ final class WhatsAppTemplateDispatcher
             $auto['owner_phone'],
             $rule['template'],
             [
-                $store->name,
+                BusinessProfile::current()->name ?: $store->name,
                 $now->format('d/m/Y'),
                 $this->formatMoney($salesToday, $currency),
                 $this->formatMoney($collectedToday, $currency),
