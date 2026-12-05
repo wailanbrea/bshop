@@ -269,17 +269,21 @@ final class SalesService
                 ->lockForUpdate()
                 ->pluck('basket_number');
 
-            $max = 0;
+            $occupied = [];
             foreach ($existingNumbers as $rawNum) {
                 $val = trim((string) $rawNum);
                 if (ctype_digit($val)) {
                     $intVal = (int) $val;
-                    if ($intVal > $max) {
-                        $max = $intVal;
+                    if ($intVal > 0) {
+                        $occupied[$intVal] = true;
                     }
                 }
             }
-            $candidate = $max + 1;
+            // Start from 1 every Friday (and cleanly skip any legacy pre-reset IDs in the transition week)
+            $candidate = 1;
+            while (isset($occupied[$candidate])) {
+                $candidate++;
+            }
             while (SalesOrder::where('store_id', $order->store_id)
                 ->where('basket_week_key', $weekKey)
                 ->where('basket_number', (string) $candidate)

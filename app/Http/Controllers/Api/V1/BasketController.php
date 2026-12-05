@@ -77,7 +77,15 @@ class BasketController extends Controller
         if ($filter === 'invoice_sent') {
             $query->whereExists(fn ($q) => $q->selectRaw('1')->from('invoice_deliveries')->whereColumn('invoice_id', 'i.id')->whereIn('status', ['sent', 'delivered', 'read']));
         }
-        $page = $query->orderByDesc('orders.id')->paginate($data['per_page'] ?? 24);
+        $hasPeriodFilter = ! empty($data['from']) || ! empty($data['to']) || ! empty($data['week']);
+        if ($hasPeriodFilter) {
+            $query->orderByRaw("CASE WHEN orders.basket_number REGEXP '^[0-9]+$' THEN 0 ELSE 1 END ASC")
+                ->orderByRaw('CAST(orders.basket_number AS UNSIGNED) ASC')
+                ->orderBy('orders.id');
+        } else {
+            $query->orderByDesc('orders.id');
+        }
+        $page = $query->paginate($data['per_page'] ?? 24);
         $sends = DB::table('invoice_deliveries')->whereIn('invoice_id', $page->getCollection()->pluck('invoice_id')->filter())->orderByDesc('created_at')->orderByDesc('id')->get()->unique('invoice_id')->keyBy('invoice_id');
         $orderIds = $page->getCollection()->pluck('id')->all();
         $invoiceIds = $page->getCollection()->pluck('invoice_id')->filter()->values()->all();

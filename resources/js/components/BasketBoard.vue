@@ -28,7 +28,7 @@ const props = defineProps<{
 const emit = defineEmits<{ contextLocked: [boolean] }>();
 const root = computed(() => `/business/stores/${props.store?.id}`);
 const query = ref('');
-const filter = ref('open');
+const filter = ref('all');
 const dashboardTick = ref(0);
 const periodFilter = ref<BasketPeriodFilter>({ enabled: true, mode: 'week' });
 function onPeriodChange(next: BasketPeriodFilter) {
@@ -248,13 +248,13 @@ async function applyBulk() {
 }
 const contact = ref({ full_name: '', phone: '', email: '', address: '', notes: '', version: 0 });
 const filters = [
-    ['without_deposit', 'Sin depósito'],
+    ['all', 'Todos'],
     ['open', 'Abierto'],
+    ['without_deposit', 'Sin depósito'],
     ['invoiced', 'Facturado'],
     ['invoice_sent', 'Factura enviada'],
     ['paid', 'Pagado'],
     ['shipped', 'Enviado'],
-    ['all', 'Todos'],
 ];
 let listSequence = 0;
 let selectSequence = 0;
@@ -820,20 +820,11 @@ onUnmounted(() => {
                     maxlength="120"
                     :disabled="locked"
             /></label>
-            <div class="basket-filter-buttons" aria-label="Estado de apartados">
-                <button
-                    v-for="[value, label] in filters"
-                    :key="value"
-                    type="button"
-                    class="button"
-                    :class="filter === value ? 'primary' : 'secondary'"
-                    :aria-pressed="filter === value"
-                    :disabled="locked"
-                    @click="filter = value"
-                >
-                    {{ label }}
-                </button>
-            </div>
+            <label>Estado de apartados
+                <select v-model="filter" aria-label="Estado de apartados" :disabled="locked">
+                    <option v-for="[value, label] in filters" :key="value" :value="value">{{ label }}</option>
+                </select>
+            </label>
             <button type="button" class="button secondary" :disabled="locked || loading" @click="refreshStates">Actualizar estados</button>
         </section>
         <div class="basket-grid-controls">
