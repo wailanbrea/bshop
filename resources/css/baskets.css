@@ -1,8 +1,8 @@
-.basket-board { color: var(--ink); }
-.basket-board-header { display:flex;justify-content:space-between;align-items:center;gap:18px;margin:8px 0 22px; }
+.basket-board { color: var(--ink); min-width: 0; max-width: 100%; }
+.basket-board-header { display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;margin:8px 0 22px;min-width:0; }
 .basket-board-header h1 { font-size:30px;font-weight:750; }
-.basket-toolbar { display:flex;align-items:end;gap:14px;flex-wrap:wrap;margin-bottom:18px; }
-.basket-toolbar>label { flex:1 1 260px; }
+.basket-toolbar { display:flex;align-items:end;gap:14px;flex-wrap:wrap;margin:14px 0 18px;min-width:0; }
+.basket-toolbar>label { flex:1 1 220px;min-width:0; }
 .basket-filter-buttons { display:flex;gap:8px;flex-wrap:wrap; }
 .basket-filter-buttons .button { padding:10px 14px; }
 .basket-grid { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:16px 0 28px; }
