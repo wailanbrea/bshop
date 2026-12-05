@@ -242,11 +242,9 @@ class ShippingController extends Controller
             ->selectRaw('CASE WHEN paid_total >= net_total AND (invoice_id IS NOT NULL OR grand_total > 0) THEN 1 ELSE 0 END AS is_paid');
         $ordersQuery = SalesOrder::query()->fromSub($ranked, 'orders')
             ->withCasts(['paid_total' => 'decimal:4', 'net_total' => 'decimal:4'])
-            ->with('customer:id,full_name,phone,email,address,shipping_address');
-        if (in_array($payment, ['paid', 'pending'], true)) {
-            $ordersQuery->where('is_paid', $payment === 'paid' ? 1 : 0);
-        }
-        $orderRows = $ordersQuery->orderByDesc('is_paid')->orderByDesc('id')->limit(60)->get();
+            ->with('customer:id,full_name,phone,email,address,shipping_address')
+            ->where('is_paid', 1);
+        $orderRows = $ordersQuery->orderByDesc('id')->limit(60)->get();
         $orderIds = $orderRows->pluck('id')->all();
         $invoiceDeliveries = DB::table('invoice_deliveries')
             ->whereIn('invoice_id', $orderRows->pluck('invoice_id')->filter()->unique())
@@ -333,8 +331,13 @@ class ShippingController extends Controller
         $countFor = function (string $mode) use ($baseQuery, $applyFilter): int {
             $q = $baseQuery();
             $applyFilter($q, $mode);
+            $q->select('orders.*')
+                ->selectSub(DB::table('invoice_orders')->select('invoice_id')->whereColumn('order_id', 'orders.id'), 'invoice_id');
+            $balances = OrderSettlement::withPaymentAmounts($q->toBase());
 
-            return $q->count();
+            return DB::query()->fromSub($balances, 'balances')
+                ->whereRaw('paid_total >= net_total AND (invoice_id IS NOT NULL OR grand_total > 0)')
+                ->count();
         };
 
         return response()->json([

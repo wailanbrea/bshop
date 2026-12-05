@@ -1219,22 +1219,6 @@ onUnmounted(() => {
                 </div>
                 <div class="ship-search-row">
                     <input v-model="orderSearch" type="search" placeholder="Buscar pedido o clienta…" @input="loadPendingOrders" />
-                    <button
-                        type="button"
-                        class="button secondary ship-filter-toggle"
-                        :aria-expanded="showOrderPayFilter"
-                        @click="showOrderPayFilter = !showOrderPayFilter"
-                    >
-                        Filtros{{ paymentFilter !== 'all' ? ' (1)' : '' }} ▾
-                    </button>
-                </div>
-                <div v-if="showOrderPayFilter" class="ship-collapsible-box">
-                    <label for="ship-payment-filter">Estado de pago</label>
-                    <select id="ship-payment-filter" v-model="paymentFilter" class="ship-payment-filter">
-                        <option value="all">Todos los pagos</option>
-                        <option value="paid">Pagados</option>
-                        <option value="pending">Pendientes de pago, incluidos abonos</option>
-                    </select>
                 </div>
                 <div class="ship-order-filters ship-pill-scroll" role="group" aria-label="Filtrar pedidos por estado de envío">
                     <button type="button" class="ship-filter-pill is-without-label" :class="{ active: orderFilter === 'without_label' }" @click="orderFilter = 'without_label'">
