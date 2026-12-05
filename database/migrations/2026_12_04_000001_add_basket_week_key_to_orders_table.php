@@ -17,8 +17,12 @@ return new class extends Migration
             }
         });
 
-        DB::table('business_profiles')->update(['timezone' => 'America/New_York']);
-        $tz = DB::table('business_profiles')->value('timezone') ?: 'America/New_York';
+        if (Schema::hasTable('business_profile')) {
+            DB::table('business_profile')->update(['timezone' => 'America/New_York']);
+            $tz = (string) (DB::table('business_profile')->value('timezone') ?: 'America/New_York');
+        } else {
+            $tz = 'America/New_York';
+        }
         $dbTz = (string) config('app.timezone', 'UTC');
 
         DB::table('orders')
@@ -29,27 +33,45 @@ return new class extends Migration
                     $dt = $row->created_at
                         ? CarbonImmutable::parse((string) $row->created_at, $dbTz)
                         : CarbonImmutable::now($dbTz);
-                    $week = OperationalWeek::forDate($dt, (string) $tz);
+                    $week = OperationalWeek::forDate($dt, $tz);
                     DB::table('orders')
                         ->where('id', $row->id)
                         ->update(['basket_week_key' => $week['week_key']]);
                 }
             });
 
-        Schema::table('orders', function (Blueprint $table) {
-            $table->dropUnique('uq_basket_store_number');
-            $table->unique(['store_id', 'basket_week_key', 'basket_number'], 'uq_basket_store_week_number');
-            $table->index(['store_id', 'order_kind', 'created_at'], 'orders_store_kind_created_idx');
+        $existingIndexes = collect(DB::select('SHOW INDEX FROM orders'))->pluck('Key_name')->unique()->all();
+
+        Schema::table('orders', function (Blueprint $table) use ($existingIndexes) {
+            if (! in_array('uq_basket_store_week_number', $existingIndexes, true)) {
+                $table->unique(['store_id', 'basket_week_key', 'basket_number'], 'uq_basket_store_week_number');
+            }
+            if (in_array('uq_basket_store_number', $existingIndexes, true)) {
+                $table->dropUnique('uq_basket_store_number');
+            }
+            if (! in_array('orders_store_kind_created_idx', $existingIndexes, true)) {
+                $table->index(['store_id', 'order_kind', 'created_at'], 'orders_store_kind_created_idx');
+            }
         });
     }
 
     public function down(): void
     {
-        Schema::table('orders', function (Blueprint $table) {
-            $table->dropIndex('orders_store_kind_created_idx');
-            $table->dropUnique('uq_basket_store_week_number');
-            $table->unique(['store_id', 'basket_number'], 'uq_basket_store_number');
-            $table->dropColumn('basket_week_key');
+        $existingIndexes = collect(DB::select('SHOW INDEX FROM orders'))->pluck('Key_name')->unique()->all();
+
+        Schema::table('orders', function (Blueprint $table) use ($existingIndexes) {
+            if (in_array('orders_store_kind_created_idx', $existingIndexes, true)) {
+                $table->dropIndex('orders_store_kind_created_idx');
+            }
+            if (! in_array('uq_basket_store_number', $existingIndexes, true)) {
+                $table->unique(['store_id', 'basket_number'], 'uq_basket_store_number');
+            }
+            if (in_array('uq_basket_store_week_number', $existingIndexes, true)) {
+                $table->dropUnique('uq_basket_store_week_number');
+            }
+            if (Schema::hasColumn('orders', 'basket_week_key')) {
+                $table->dropColumn('basket_week_key');
+            }
         });
     }
 };
