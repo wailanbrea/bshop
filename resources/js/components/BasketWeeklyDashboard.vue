@@ -247,8 +247,11 @@ onMounted(() => {
         <div class="basket-dash-head">
             <div class="basket-dash-title">
                 <h3>Paquetes trabajados por semana</h3>
-                <span v-if="data?.period" class="basket-week-badge">
-                    {{ data.period.is_current_week ? 'Semana actual · ' : '' }}{{ data.period.label }}
+                <span v-if="data?.period" class="basket-week-badge" :class="{ 'is-past': !data.period.is_current_week }">
+                    <template v-if="data.period.mode === 'custom'">Rango · </template>
+                    <template v-else-if="data.period.is_current_week">Semana actual · </template>
+                    <template v-else>Otra semana · </template>
+                    {{ data.period.label }}
                 </span>
             </div>
             <div class="basket-dash-controls">
@@ -264,11 +267,11 @@ onMounted(() => {
                 <button
                     v-if="data?.period && !data.period.is_current_week"
                     type="button"
-                    class="button primary dash-mini-btn"
+                    class="button secondary dash-mini-btn"
                     :disabled="loading"
                     @click="goCurrentWeek"
                 >
-                    Semana actual
+                    ↩ Volver a semana actual
                 </button>
                 <button
                     v-if="data?.period"
@@ -373,7 +376,8 @@ onMounted(() => {
 .basket-dash-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .basket-dash-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .basket-dash-title h3 { margin: 0; font-size: 15px; color: #2f2544; }
-.basket-week-badge { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #f2ebff; color: #532ea8; white-space: nowrap; }
+.basket-week-badge { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #e8f8f0; color: #197a50; white-space: nowrap; }
+.basket-week-badge.is-past { background: #f3effa; color: #5c5270; }
 .basket-dash-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .dash-mini-btn { min-height: 36px; padding: 5px 10px; font-size: 12.5px; white-space: nowrap; }
 .basket-dash-dates { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px; background: #faf8ff; border: 1px solid #e6dff6; }
