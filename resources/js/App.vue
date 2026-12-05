@@ -93,7 +93,28 @@ function trapNavigation(event: KeyboardEvent) {
     if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1)?.focus(); }
     else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0]?.focus(); }
 }
-const page = ref(location.pathname === '/app/configuracion' ? 'settings' : location.pathname.includes('/ayuda') ? 'help' : location.pathname.includes('/recogidas') ? 'pickups' : location.pathname.includes('/envios') ? 'shipping' : location.pathname.includes('/mensajes') ? 'whatsapp-inbox' : location.pathname.includes('/vista-cliente') ? 'customer-links' : location.pathname.includes('/historial-ventas') ? 'history' : location.pathname.includes('/cuentas-semanales') ? 'weekly' : location.pathname.includes('/vendedores') ? 'employees' : location.pathname.includes('/cxc') ? 'receivables' : location.pathname.includes('/apartados') ? 'baskets' : /\/ventas(\/|$)/.test(location.pathname) ? 'sales' : 'overview');
+const HIDDEN_PAGES = new Set(['pickups', 'weekly', 'employees', 'team', 'customer-links', 'stores', 'warehouses']);
+function resolveInitialPage(): string {
+    const p = location.pathname === '/app/configuracion' ? 'settings'
+        : location.pathname.includes('/ayuda') ? 'help'
+        : location.pathname.includes('/recogidas') ? 'pickups'
+        : location.pathname.includes('/envios') ? 'shipping'
+        : location.pathname.includes('/mensajes') ? 'whatsapp-inbox'
+        : location.pathname.includes('/vista-cliente') ? 'customer-links'
+        : location.pathname.includes('/historial-ventas') ? 'history'
+        : location.pathname.includes('/cuentas-semanales') ? 'weekly'
+        : location.pathname.includes('/vendedores') ? 'employees'
+        : location.pathname.includes('/cxc') ? 'receivables'
+        : location.pathname.includes('/apartados') ? 'baskets'
+        : /\/ventas(\/|$)/.test(location.pathname) ? 'sales'
+        : 'overview';
+    if (HIDDEN_PAGES.has(p)) {
+        if (!location.pathname.startsWith('/join/')) history.replaceState({}, '', '/');
+        return 'overview';
+    }
+    return p;
+}
+const page = ref(resolveInitialPage());
 const weeklyContextLocked = ref(false);
 const employeeContextLocked = ref(false);
 const basketBoard = ref<InstanceType<typeof BasketBoard>>(); const basketContextLocked=ref(false);
@@ -235,6 +256,7 @@ async function loadWorkspace() {
         const result: Workspace = (await api.get('/business/workspace')).data.data;
         if (version !== workspaceRequest) return;
         workspace.value = result; storeId.value = preferredStore(result);
+        if (HIDDEN_PAGES.has(page.value)) { page.value = 'overview'; if (!invitationToken.value) history.replaceState({}, '', '/'); }
         if (['team','employees'].includes(page.value) && !result.permissions.includes('members.manage')) page.value = 'overview';
         if (['sales','baskets','history','shipping','pickups','whatsapp-inbox'].includes(page.value) && !result.permissions.includes('sales.view')) page.value = 'overview';
         if (['receivables','weekly'].includes(page.value) && (!result.permissions.includes('sales.view') || !result.permissions.includes('customers.view'))) page.value = 'overview';
@@ -269,7 +291,7 @@ async function logout() {
     try { await api.post('/logout'); session.value = null; workspace.value = null; warehouses.value = []; if (!invitationToken.value) history.replaceState({}, '', '/login'); }
     catch (e) { error.value = errorMessage(e); }
 }
-function navigate(id: string) { page.value = id; if (id === 'sales') { salesVisited.value = true; history.replaceState({}, '', '/app/ventas'); } else if(id==='shipping')history.replaceState({},'', '/app/envios'); else if(id==='pickups')history.replaceState({},'', '/app/recogidas'); else if(id==='whatsapp-inbox')history.replaceState({},'', '/app/mensajes'); else if(id==='customer-links')history.replaceState({},'', '/app/vista-cliente');else if(id==='history')history.replaceState({},'', '/app/historial-ventas');else if(id==='weekly')history.replaceState({},'', '/app/cuentas-semanales');else if(id==='employees')history.replaceState({},'', '/app/vendedores');else if(id==='receivables')history.replaceState({},'', '/app/cxc');else if(id==='baskets')history.replaceState({},'', '/app/apartados');else if(id==='settings')history.replaceState({},'', '/app/configuracion');else if (!invitationToken.value) history.replaceState({}, '', '/'); menuOpen.value = false; window.scrollTo({ top: 0, behavior: 'auto' }); }
+function navigate(id: string) { if (HIDDEN_PAGES.has(id)) id = 'overview'; page.value = id; if (id === 'sales') { salesVisited.value = true; history.replaceState({}, '', '/app/ventas'); } else if(id==='shipping')history.replaceState({},'', '/app/envios'); else if(id==='pickups')history.replaceState({},'', '/app/recogidas'); else if(id==='whatsapp-inbox')history.replaceState({},'', '/app/mensajes'); else if(id==='customer-links')history.replaceState({},'', '/app/vista-cliente');else if(id==='history')history.replaceState({},'', '/app/historial-ventas');else if(id==='weekly')history.replaceState({},'', '/app/cuentas-semanales');else if(id==='employees')history.replaceState({},'', '/app/vendedores');else if(id==='receivables')history.replaceState({},'', '/app/cxc');else if(id==='baskets')history.replaceState({},'', '/app/apartados');else if(id==='settings')history.replaceState({},'', '/app/configuracion');else if (!invitationToken.value) history.replaceState({}, '', '/'); menuOpen.value = false; window.scrollTo({ top: 0, behavior: 'auto' }); }
 async function openSavedOrder(id?: number) { navigate('baskets'); await nextTick(); if(id)await basketBoard.value?.select(id); }
 async function invitationAccepted() { invitationToken.value = ''; history.replaceState({}, '', '/'); await loadSession(); }
 function onVisibilityChange() { if (!document.hidden) checkWhatsAppUnread(false); }
@@ -323,17 +345,17 @@ onUnmounted(() => { unlockMenu?.(); if (waPollInterval) clearInterval(waPollInte
                     </template>
                     <SalesControlView v-else-if="page==='history'&&workspace.permissions.includes('sales.view')" :key="store?.id||'none'" :store="store" :business="workspace.business" @open-order="openSavedOrder" />
                     <ProductsHubView v-else-if="(page === 'catalog' || page === 'inventory') && (workspace.permissions.includes('catalog.view') || workspace.permissions.includes('inventory.view'))" :business="workspace.business" :permissions="workspace.permissions" :actor-id="session.user.id" :store="store" :warehouses="warehouses" :initial-tab="page === 'inventory' ? 'inventory' : 'catalog'" />
-                    <CustomerLinkView v-else-if="page === 'customer-links' && workspace.permissions.includes('customers.view') && workspace.permissions.includes('sales.view') && workspace.permissions.includes('sales.create')" :key="store?.id || 'none'" :actor-id="session.user.id" :business="workspace.business" :store="store" />
+                    <CustomerLinkView v-else-if="!HIDDEN_PAGES.has(page) && page === 'customer-links' && workspace.permissions.includes('customers.view') && workspace.permissions.includes('sales.view') && workspace.permissions.includes('sales.create')" :key="store?.id || 'none'" :actor-id="session.user.id" :business="workspace.business" :store="store" />
                     <CustomersView v-else-if="page === 'customers' && workspace.permissions.includes('customers.view')" :key="store?.id || 'none'" :actor-id="session.user.id" :business="workspace.business" :store="store" :permissions="workspace.permissions" @open-order="openSavedOrder" />
-                    <EmployeesView v-else-if="page==='employees'&&workspace.permissions.includes('members.manage')" :key="store?.id||'none'" :store="store" :stores="workspace.stores" :actor-id="session.user.id" @context-locked="employeeContextLocked=$event" />
-                    <WeeklyAccountsView v-else-if="page==='weekly'&&workspace.permissions.includes('sales.view')&&workspace.permissions.includes('customers.view')" :key="store?.id||'none'" :actor-id="session.user.id" :store="store" :business="workspace.business" :permissions="workspace.permissions" @context-locked="weeklyContextLocked=$event" @open-order="openSavedOrder" />
+                    <EmployeesView v-else-if="!HIDDEN_PAGES.has(page) && page==='employees'&&workspace.permissions.includes('members.manage')" :key="store?.id||'none'" :store="store" :stores="workspace.stores" :actor-id="session.user.id" @context-locked="employeeContextLocked=$event" />
+                    <WeeklyAccountsView v-else-if="!HIDDEN_PAGES.has(page) && page==='weekly'&&workspace.permissions.includes('sales.view')&&workspace.permissions.includes('customers.view')" :key="store?.id||'none'" :actor-id="session.user.id" :store="store" :business="workspace.business" :permissions="workspace.permissions" @context-locked="weeklyContextLocked=$event" @open-order="openSavedOrder" />
                     <ReceivablesView v-else-if="page === 'receivables' && workspace.permissions.includes('sales.view') && workspace.permissions.includes('customers.view')" :key="store?.id || 'none'" :store="store" :permissions="workspace.permissions" @open-order="openSavedOrder" />
                     <InvoicesView v-else-if="page === 'invoices' && workspace.permissions.includes('invoices.view')" :key="store?.id || 'none'" :store="store" @open-order="openSavedOrder" />
                     <BasketBoard v-else-if="page==='baskets'&&workspace.permissions.includes('sales.view')" ref="basketBoard" :key="store?.id||'none'" :actor-id="session.user.id" :active="page==='baskets'" :business="workspace.business" :store="store" :warehouses="warehouses" :permissions="workspace.permissions" @context-locked="basketContextLocked=$event" />
                     <ShippingView v-else-if="page==='shipping'&&workspace.permissions.includes('sales.view')" :key="store?.id||'none'" :business="workspace.business" :store="store" :permissions="workspace.permissions" />
-                    <ShippingPickupsView v-else-if="page==='pickups'&&workspace.permissions.includes('sales.view')" :key="store?.id||'none'" :business="workspace.business" :store="store" :permissions="workspace.permissions" />
+                    <ShippingPickupsView v-else-if="!HIDDEN_PAGES.has(page) && page==='pickups'&&workspace.permissions.includes('sales.view')" :key="store?.id||'none'" :business="workspace.business" :store="store" :permissions="workspace.permissions" />
                     <WhatsAppInboxView v-else-if="page==='whatsapp-inbox'&&workspace.permissions.includes('sales.view')" :key="store?.id||'none'" :store="store" :permissions="workspace.permissions" :initial-conversation-id="waTargetConversationId" @open-order="openSavedOrder" @open-settings="openWhatsAppSettings" @read-updated="checkWhatsAppUnread(true)" />
-                    <TeamView v-else-if="page === 'team'" :business="workspace.business" @access-changed="refreshAccess" />
+                    <TeamView v-else-if="!HIDDEN_PAGES.has(page) && page === 'team'" :business="workspace.business" @access-changed="refreshAccess" />
                     <div v-else-if="page === 'settings'" class="settings-sections" @toggle.capture="keepSettingsExclusive">
                         <details name="business-settings">
                             <summary>Datos del negocio</summary>
@@ -366,7 +388,7 @@ onUnmounted(() => { unlockMenu?.(); if (waPollInterval) clearInterval(waPollInte
                             </details>
                         </template>
                     </div>
-                    <BusinessSettings v-else-if="page !== 'sales'" :key="page" :business="workspace.business" :stores="workspace.stores" :warehouses="warehouses" :store="store" :permissions="workspace.permissions" :page="page" @changed="reload" />
+                    <BusinessSettings v-else-if="page !== 'sales' && !HIDDEN_PAGES.has(page)" :key="page" :business="workspace.business" :stores="workspace.stores" :warehouses="warehouses" :store="store" :permissions="workspace.permissions" :page="page" @changed="reload" />
                     <KeepAlive :max="5"><SalesWorkspace v-if="salesVisited && workspace.permissions.includes('sales.view')" ref="salesWorkspace" v-show="page === 'sales'" :key="store?.id || 'none'" :actor-id="session.user.id" :active="page === 'sales'" :business="workspace.business" :store="store" :warehouses="warehouses" :permissions="workspace.permissions" @context-locked="salesContextLocked = $event" @title-change="salesTitle = $event" @open-apartados="openSavedOrder" /></KeepAlive>
                     <HelpCenterView v-if="page==='help'" :business="workspace.business" :store="store" />
                     <footer v-if="page !== 'whatsapp-inbox'" class="content-footer"><span>BShop · {{ activeBrandName }}.</span></footer>
