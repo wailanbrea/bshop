@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Business\StoreContext;
 use App\Domain\Sales\BasketService;
+use App\Domain\Sales\OperationalWeek;
 use App\Domain\Sales\OrderSettlement;
 use App\Domain\Sales\SalesService;
 use App\Http\Controllers\Controller;
+use App\Models\BusinessProfile;
 use App\Models\SalesOrder;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -16,13 +18,39 @@ class BasketController extends Controller
 {
     public function index(Request $request, StoreContext $context)
     {
-        $data = $request->validate(['q' => ['nullable', 'string', 'max:120'], 'filter' => ['nullable', 'in:all,open,without_deposit,invoiced,invoice_sent,paid,shipped'], 'page' => ['nullable', 'integer', 'min:1'], 'per_page' => ['nullable', 'integer', 'in:4,16,36']]);
+        $data = $request->validate([
+            'q' => ['nullable', 'string', 'max:120'],
+            'filter' => ['nullable', 'in:all,open,without_deposit,invoiced,invoice_sent,paid,shipped'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'in:4,16,36'],
+            'week' => ['nullable', 'date_format:Y-m-d'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
         $paid = "(SELECT COALESCE(SUM(p.amount),0) FROM order_payments op JOIN payments p ON p.id=op.payment_id WHERE op.order_id=orders.id AND p.status='confirmed')";
         $paid = "(CASE WHEN source.invoice_id IS NULL THEN $paid ELSE (SELECT COALESCE(SUM(a.amount),0) FROM payment_allocations a JOIN payments p ON p.id=a.payment_id LEFT JOIN order_payments op ON op.payment_id=p.id LEFT JOIN credit_applications ca ON ca.payment_allocation_id=a.id WHERE (ca.target_order_id=orders.id OR (ca.id IS NULL AND op.order_id=orders.id)) AND NOT EXISTS(SELECT 1 FROM credit_application_reversals cv WHERE cv.credit_application_id=ca.id) AND a.invoice_id=source.invoice_id AND p.status='confirmed')-(SELECT COALESCE(SUM(r.amount),0) FROM payment_allocation_releases r JOIN payments p ON p.id=r.payment_id WHERE r.order_id=orders.id AND p.status='confirmed' AND NOT EXISTS(SELECT 1 FROM return_adjustment_reversals av WHERE av.adjustment_id=r.adjustment_id)) END)";
         $net = '(orders.grand_total-(SELECT COALESCE(SUM(c.amount),0) FROM return_adjustments c WHERE c.order_id=orders.id AND NOT EXISTS(SELECT 1 FROM return_adjustment_reversals av WHERE av.adjustment_id=c.id)))';
         $query = SalesOrder::where('orders.store_id', $context->store()->id)->where('order_kind', 'reservation')
             ->leftJoin('customers as c', 'c.id', '=', 'orders.customer_id')->leftJoin('invoice_orders as source', 'source.order_id', '=', 'orders.id')->leftJoin('invoices as i', 'i.id', '=', 'source.invoice_id')
             ->select('orders.*', 'c.full_name as live_name', 'c.phone as live_phone', 'i.id as invoice_id', 'i.status as invoice_status')->selectRaw($paid.' as paid_amount')->withCount('items')->withSum('items as quantity_count', 'quantity');
+        if (! empty($data['from']) || ! empty($data['to'])) {
+            $tz = OperationalWeek::timezone();
+            $dbTz = (string) config('app.timezone', 'UTC');
+            if (! empty($data['from'])) {
+                $fromDb = CarbonImmutable::createFromFormat('!Y-m-d', $data['from'], $tz)->startOfDay()->setTimezone($dbTz);
+                $query->where('orders.created_at', '>=', $fromDb->format('Y-m-d H:i:s'));
+            }
+            if (! empty($data['to'])) {
+                $toDb = CarbonImmutable::createFromFormat('!Y-m-d', $data['to'], $tz)->endOfDay()->setTimezone($dbTz);
+                $query->where('orders.created_at', '<=', $toDb->format('Y-m-d H:i:s'));
+            }
+        } elseif (! empty($data['week'])) {
+            $weekRange = OperationalWeek::fromWeekKey($data['week']);
+            $query->whereBetween('orders.created_at', [
+                $weekRange['start_db']->format('Y-m-d H:i:s'),
+                $weekRange['end_db']->format('Y-m-d H:i:s'),
+            ]);
+        }
         if (! empty($data['q'])) {
             $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], trim($data['q'])).'%';
             $query->where(fn ($q) => $q->whereRaw("c.full_name LIKE ? ESCAPE '!'", [$pattern])->orWhereRaw("c.phone LIKE ? ESCAPE '!'", [$pattern])->orWhereRaw("basket_number LIKE ? ESCAPE '!'", [$pattern]));
@@ -105,6 +133,209 @@ class BasketController extends Controller
     public function dispatch(Request $request, StoreContext $context, BasketService $service)
     {
         return response()->json(['data' => $service->dispatch($context, (int) $request->route('order'), $request->all(), $request->user())]);
+    }
+
+    public function dashboard(Request $request, StoreContext $context)
+    {
+        $data = $request->validate([
+            'week' => ['nullable', 'date_format:Y-m-d'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        $profile = BusinessProfile::current();
+        $tz = OperationalWeek::timezone($profile->timezone);
+        $dbTz = (string) config('app.timezone', 'UTC');
+        $currentWeek = OperationalWeek::current($tz);
+
+        $mode = 'week';
+        if (! empty($data['from']) || ! empty($data['to'])) {
+            $mode = 'custom';
+            $startLocal = ! empty($data['from'])
+                ? CarbonImmutable::createFromFormat('!Y-m-d', $data['from'], $tz)->startOfDay()
+                : $currentWeek['start_local'];
+            $endLocal = ! empty($data['to'])
+                ? CarbonImmutable::createFromFormat('!Y-m-d', $data['to'], $tz)->endOfDay()
+                : $startLocal->addDays(6)->endOfDay();
+            if ($endLocal->lt($startLocal)) {
+                [$startLocal, $endLocal] = [$endLocal->startOfDay(), $startLocal->endOfDay()];
+            }
+            // Cap custom range to 90 days for chart readability
+            if ($startLocal->diffInDays($endLocal) > 90) {
+                $endLocal = $startLocal->addDays(90)->endOfDay();
+            }
+            $selectedWeek = OperationalWeek::forDate($startLocal, $tz);
+            $startDb = $startLocal->setTimezone($dbTz);
+            $endDb = $endLocal->setTimezone($dbTz);
+            $label = $startLocal->format('d/m/Y').' – '.$endLocal->format('d/m/Y');
+        } else {
+            $selectedWeek = ! empty($data['week'])
+                ? OperationalWeek::fromWeekKey($data['week'], $tz)
+                : $currentWeek;
+            $startLocal = $selectedWeek['start_local'];
+            $endLocal = $selectedWeek['end_local'];
+            $startDb = $selectedWeek['start_db'];
+            $endDb = $selectedWeek['end_db'];
+            $label = $selectedWeek['label'].' · 11:59 PM';
+        }
+
+        $storeId = $context->store()->id;
+        $orders = SalesOrder::where('orders.store_id', $storeId)
+            ->where('orders.order_kind', 'reservation')
+            ->where('orders.status', '!=', 'cancelled')
+            ->whereBetween('orders.created_at', [
+                $startDb->format('Y-m-d H:i:s'),
+                $endDb->format('Y-m-d H:i:s'),
+            ])
+            ->leftJoin('invoice_orders as source', 'source.order_id', '=', 'orders.id')
+            ->leftJoin('invoices as i', 'i.id', '=', 'source.invoice_id')
+            ->select('orders.*', 'i.id as invoice_id', 'i.status as invoice_status')
+            ->orderBy('orders.created_at')
+            ->get();
+
+        $dayNames = [0 => 'Dom', 1 => 'Lun', 2 => 'Mar', 3 => 'Mié', 4 => 'Jue', 5 => 'Vie', 6 => 'Sáb'];
+        $dailyMap = [];
+        for ($cursor = $startLocal->startOfDay(); $cursor->lte($endLocal); $cursor = $cursor->addDay()) {
+            $key = $cursor->format('Y-m-d');
+            $dailyMap[$key] = [
+                'date' => $key,
+                'label' => ($dayNames[$cursor->dayOfWeek] ?? '').' '.$cursor->day,
+                'count' => 0,
+                'paid' => 0,
+                'shipped' => 0,
+                'total_amount' => '0.0000',
+            ];
+        }
+
+        $totalPackages = 0;
+        $paidPackages = 0;
+        $invoicedPackages = 0;
+        $shippedPackages = 0;
+        $openPackages = 0;
+        $totalAmount = '0.0000';
+        $paidAmount = '0.0000';
+        $pendingAmount = '0.0000';
+
+        foreach ($orders as $o) {
+            $invoiceId = $o->invoice_id ? (int) $o->invoice_id : null;
+            $position = OrderSettlement::position($o, $invoiceId);
+            $isPaid = OrderSettlement::isPaid($o, $invoiceId, $position['pending_total']);
+            $isShipped = (bool) $o->shipped_at;
+
+            $totalPackages++;
+            if ($isPaid) {
+                $paidPackages++;
+            }
+            if ($invoiceId !== null) {
+                $invoicedPackages++;
+            }
+            if ($isShipped) {
+                $shippedPackages++;
+            }
+            if (! $o->closed_at) {
+                $openPackages++;
+            }
+
+            $totalAmount = bcadd($totalAmount, $position['net_total'], 4);
+            $paidAmount = bcadd($paidAmount, $position['paid_total'], 4);
+            $pendingAmount = bcadd($pendingAmount, $position['pending_total'], 4);
+
+            $localDate = $o->created_at
+                ? CarbonImmutable::parse((string) $o->created_at, $dbTz)->setTimezone($tz)->format('Y-m-d')
+                : $startLocal->format('Y-m-d');
+            if (isset($dailyMap[$localDate])) {
+                $dailyMap[$localDate]['count']++;
+                if ($isPaid) {
+                    $dailyMap[$localDate]['paid']++;
+                }
+                if ($isShipped) {
+                    $dailyMap[$localDate]['shipped']++;
+                }
+                $dailyMap[$localDate]['total_amount'] = bcadd($dailyMap[$localDate]['total_amount'], $position['net_total'], 4);
+            }
+        }
+
+        // Last 8 operational weeks (Fri -> Thu 23:59)
+        $anchorWeek = $selectedWeek['start_local']->gt($currentWeek['start_local'])
+            ? $selectedWeek
+            : $currentWeek;
+        $trendWeeks = [];
+        for ($i = 7; $i >= 0; $i--) {
+            $wk = OperationalWeek::forDate($anchorWeek['start_local']->subWeeks($i), $tz);
+            $trendWeeks[$wk['week_key']] = [
+                'week_key' => $wk['week_key'],
+                'label' => $wk['label'],
+                'count' => 0,
+                'paid' => 0,
+                'shipped' => 0,
+                'total_amount' => '0.0000',
+                'is_selected' => $mode === 'week' && $wk['week_key'] === $selectedWeek['week_key'],
+                'is_current' => $wk['week_key'] === $currentWeek['week_key'],
+            ];
+        }
+        $firstTrendWeek = OperationalWeek::forDate($anchorWeek['start_local']->subWeeks(7), $tz);
+        $trendOrders = SalesOrder::where('orders.store_id', $storeId)
+            ->where('orders.order_kind', 'reservation')
+            ->where('orders.status', '!=', 'cancelled')
+            ->whereBetween('orders.created_at', [
+                $firstTrendWeek['start_db']->format('Y-m-d H:i:s'),
+                $anchorWeek['end_db']->format('Y-m-d H:i:s'),
+            ])
+            ->leftJoin('invoice_orders as source', 'source.order_id', '=', 'orders.id')
+            ->leftJoin('invoices as i', 'i.id', '=', 'source.invoice_id')
+            ->select('orders.*', 'i.id as invoice_id', 'i.status as invoice_status')
+            ->get();
+
+        foreach ($trendOrders as $o) {
+            $created = $o->created_at
+                ? CarbonImmutable::parse((string) $o->created_at, $dbTz)
+                : CarbonImmutable::now($dbTz);
+            $wkKey = OperationalWeek::forDate($created, $tz)['week_key'];
+            if (! isset($trendWeeks[$wkKey])) {
+                continue;
+            }
+            $invoiceId = $o->invoice_id ? (int) $o->invoice_id : null;
+            $position = OrderSettlement::position($o, $invoiceId);
+            $isPaid = OrderSettlement::isPaid($o, $invoiceId, $position['pending_total']);
+            $trendWeeks[$wkKey]['count']++;
+            if ($isPaid) {
+                $trendWeeks[$wkKey]['paid']++;
+            }
+            if ($o->shipped_at) {
+                $trendWeeks[$wkKey]['shipped']++;
+            }
+            $trendWeeks[$wkKey]['total_amount'] = bcadd($trendWeeks[$wkKey]['total_amount'], $position['net_total'], 4);
+        }
+
+        return response()->json([
+            'data' => [
+                'period' => [
+                    'mode' => $mode,
+                    'week_key' => $selectedWeek['week_key'],
+                    'from' => $startLocal->format('Y-m-d'),
+                    'to' => $endLocal->format('Y-m-d'),
+                    'label' => $label,
+                    'timezone' => $tz,
+                    'current_week_key' => $currentWeek['week_key'],
+                    'is_current_week' => $mode === 'week' && $selectedWeek['week_key'] === $currentWeek['week_key'],
+                    'prev_week_key' => $selectedWeek['start_local']->subWeek()->format('Y-m-d'),
+                    'next_week_key' => $selectedWeek['start_local']->addWeek()->format('Y-m-d'),
+                ],
+                'summary' => [
+                    'total_packages' => $totalPackages,
+                    'paid_packages' => $paidPackages,
+                    'invoiced_packages' => $invoicedPackages,
+                    'shipped_packages' => $shippedPackages,
+                    'open_packages' => $openPackages,
+                    'total_amount' => $totalAmount,
+                    'paid_amount' => $paidAmount,
+                    'pending_amount' => $pendingAmount,
+                    'currency' => $profile->default_currency ?: 'USD',
+                ],
+                'daily' => array_values($dailyMap),
+                'weekly_trend' => array_values($trendWeeks),
+            ],
+        ]);
     }
 
     public function recovery(Request $request, StoreContext $context, SalesService $sales)

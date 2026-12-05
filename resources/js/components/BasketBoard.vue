@@ -11,6 +11,7 @@ import { readPending, savePending, clearPending } from '../lib/pendingRequests';
 import { extractCleanPhone, pasteCleanPhone } from '../lib/parseAddress';
 import BasketGrid from './BasketGrid.vue';
 import BasketDetailPanel from './BasketDetailPanel.vue';
+import BasketWeeklyDashboard, { type BasketPeriodFilter } from './BasketWeeklyDashboard.vue';
 import BasketWhatsAppDispatch from './BasketWhatsAppDispatch.vue';
 import PaymentMethodPicker from './PaymentMethodPicker.vue';
 import SalesCustomers from './SalesCustomers.vue';
@@ -28,6 +29,12 @@ const emit = defineEmits<{ contextLocked: [boolean] }>();
 const root = computed(() => `/business/stores/${props.store?.id}`);
 const query = ref('');
 const filter = ref('open');
+const dashboardTick = ref(0);
+const periodFilter = ref<BasketPeriodFilter>({ enabled: true, mode: 'week' });
+function onPeriodChange(next: BasketPeriodFilter) {
+    periodFilter.value = next;
+    load(1);
+}
 type GridView = 2 | 4 | 6;
 const gridPreferenceKey = `bshop:basket-grid:${props.actorId}`;
 function initialGridView(): GridView {
@@ -233,6 +240,7 @@ async function applyBulk() {
             draft.value = null;
         }
         await load(page.value);
+        dashboardTick.value++;
     } finally {
         bulkProgress.value = '';
         busy.value = false;
@@ -291,9 +299,14 @@ async function load(target = 1) {
     listController = new AbortController();
     loading.value = true;
     try {
+        const periodParams = periodFilter.value.enabled
+            ? (periodFilter.value.mode === 'custom'
+                ? { from: periodFilter.value.from, to: periodFilter.value.to }
+                : (periodFilter.value.week ? { week: periodFilter.value.week } : {}))
+            : {};
         const r = await api.get(`${root.value}/baskets`, {
             signal: listController.signal,
-            params: { q: query.value, filter: filter.value, page: target, per_page: gridView.value * gridView.value },
+            params: { q: query.value, filter: filter.value, page: target, per_page: gridView.value * gridView.value, ...periodParams },
         });
         if (token !== listSequence) return;
         cards.value = r.data.data;
@@ -797,6 +810,7 @@ onUnmounted(() => {
             Hay una operación sin confirmación.
             <button type="button" class="button secondary" @click="commit(pending!)">Reintentar operación</button>
         </p>
+        <BasketWeeklyDashboard v-if="store" :root="root" :refresh-tick="dashboardTick" @period-change="onPeriodChange" />
         <section class="basket-toolbar">
             <label
                 >Buscar apartado o cliente<input

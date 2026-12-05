@@ -212,6 +212,7 @@ Route::middleware(['auth:sanctum', 'active', 'auth.session'])->group(function ()
             Route::post('whatsapp/inbox/reservation-requests/{reservationRequest}/confirm', [WhatsAppInboxController::class, 'confirmRequest'])->whereNumber('reservationRequest')->middleware('can:sales.create');
             Route::post('whatsapp/inbox/reservation-requests/{reservationRequest}/cancel', [WhatsAppInboxController::class, 'cancelRequest'])->whereNumber('reservationRequest')->middleware('can:sales.create');
             Route::get('baskets', [BasketController::class, 'index'])->middleware('can:sales.view');
+            Route::get('baskets/dashboard', [BasketController::class, 'dashboard'])->middleware('can:sales.view');
             Route::get('baskets/whatsapp-dispatch', [BasketWhatsAppDispatchController::class, 'overview'])->middleware('can:sales.view');
             Route::patch('baskets/whatsapp-dispatch/schedule', [BasketWhatsAppDispatchController::class, 'saveSchedule'])->middleware('can:sales.create');
             Route::post('baskets/whatsapp-dispatch/send', [BasketWhatsAppDispatchController::class, 'send'])->middleware(['can:sales.create', 'throttle:10,1']);

@@ -245,14 +245,61 @@ final class SalesService
 
     public function assignNumber(SalesOrder $order): void
     {
+        $dbTz = (string) config('app.timezone', 'UTC');
+        $created = $order->created_at
+            ? CarbonImmutable::parse((string) $order->created_at, $dbTz)
+            : CarbonImmutable::now($dbTz);
+        $weekKey = $order->basket_week_key ?: OperationalWeek::forDate($created)['week_key'];
+
         if ($order->basket_number) {
+            if (! $order->basket_week_key) {
+                $order->basket_week_key = $weekKey;
+                $order->save();
+            }
+
             return;
         }
+
+        if ($order->order_kind === 'reservation') {
+            $existingNumbers = SalesOrder::where('store_id', $order->store_id)
+                ->where('basket_week_key', $weekKey)
+                ->where('order_kind', 'reservation')
+                ->whereNotNull('basket_number')
+                ->where('id', '!=', $order->id)
+                ->lockForUpdate()
+                ->pluck('basket_number');
+
+            $max = 0;
+            foreach ($existingNumbers as $rawNum) {
+                $val = trim((string) $rawNum);
+                if (ctype_digit($val)) {
+                    $intVal = (int) $val;
+                    if ($intVal > $max) {
+                        $max = $intVal;
+                    }
+                }
+            }
+            $candidate = $max + 1;
+            while (SalesOrder::where('store_id', $order->store_id)
+                ->where('basket_week_key', $weekKey)
+                ->where('basket_number', (string) $candidate)
+                ->where('id', '!=', $order->id)
+                ->exists()) {
+                $candidate++;
+            }
+            $order->basket_week_key = $weekKey;
+            $order->basket_number = (string) $candidate;
+            $order->save();
+
+            return;
+        }
+
         $number = (string) $order->id;
         $suffix = 0;
-        while (SalesOrder::where('store_id', $order->store_id)->where('basket_number', $number)->where('id', '!=', $order->id)->exists()) {
+        while (SalesOrder::where('store_id', $order->store_id)->where('basket_week_key', $weekKey)->where('basket_number', $number)->where('id', '!=', $order->id)->exists()) {
             $number = 'A-'.$order->id.'-'.(++$suffix);
         }
+        $order->basket_week_key = $weekKey;
         $order->basket_number = $number;
         $order->save();
     }

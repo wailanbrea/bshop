@@ -221,8 +221,10 @@ final class BasketService
                 $order = SalesOrder::where('store_id', $context->store()->id)->lockForUpdate()->findOrFail($id);
                 $this->editable($order);
                 abort_if($order->lock_version !== (int) $data['version'], 409, 'El apartado cambió. Actualiza.');
-                abort_if(SalesOrder::where('store_id', $order->store_id)->where('basket_number', $data['number'])->where('id', '!=', $id)->lockForUpdate()->first(), 409, 'Este número ya está ocupado en la sucursal.');
+                $weekKey = $order->basket_week_key ?: OperationalWeek::current()['week_key'];
+                abort_if(SalesOrder::where('store_id', $order->store_id)->where('basket_week_key', $weekKey)->where('basket_number', $data['number'])->where('id', '!=', $id)->lockForUpdate()->first(), 409, 'Este número ya está ocupado en esta semana.');
                 $old = $order->basket_number;
+                $order->basket_week_key = $weekKey;
                 $order->basket_number = $data['number'];
                 $order->lock_version++;
                 $order->save();

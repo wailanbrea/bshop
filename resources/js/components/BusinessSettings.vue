@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { api, errorMessage } from '../api';
 import type { Business, Store, Warehouse } from '../types';
 import AppDialog from './AppDialog.vue';
@@ -14,6 +14,38 @@ const dialogOpener = ref<HTMLElement | null>(null);
 const storeForm = reactive({ name: '', code: '', address: '', phone: '', is_active: true });
 const warehouseForm = reactive({ name: '', is_default: false, is_active: true });
 const businessForm = reactive({ name: props.business.name, timezone: props.business.timezone });
+const timezoneOptions = computed(() => {
+    const base = [
+        { value: 'America/New_York', label: 'Nueva York / Este EE.UU. (GMT-5 EST / GMT-4 EDT)' },
+        { value: 'America/Santo_Domingo', label: 'República Dominicana (GMT-4)' },
+        { value: 'America/Puerto_Rico', label: 'Puerto Rico (GMT-4)' },
+        { value: 'America/Chicago', label: 'Centro EE.UU. / Chicago (GMT-6 / GMT-5)' },
+        { value: 'America/Denver', label: 'Montaña EE.UU. / Denver (GMT-7 / GMT-6)' },
+        { value: 'America/Los_Angeles', label: 'Pacífico EE.UU. / Los Ángeles (GMT-8 / GMT-7)' },
+        { value: 'America/Mexico_City', label: 'Ciudad de México (GMT-6)' },
+        { value: 'America/Bogota', label: 'Colombia / Panamá (GMT-5)' },
+        { value: 'Europe/Madrid', label: 'España / Madrid (GMT+1 / GMT+2)' },
+    ];
+    if (businessForm.timezone && !base.some(o => o.value === businessForm.timezone)) {
+        return [{ value: businessForm.timezone, label: businessForm.timezone }, ...base];
+    }
+    return base;
+});
+const timezoneLiveClock = computed(() => {
+    try {
+        return new Intl.DateTimeFormat('es-DO', {
+            timeZone: businessForm.timezone || 'America/New_York',
+            weekday: 'short',
+            day: '2-digit',
+            month: 'short',
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true,
+        }).format(new Date());
+    } catch {
+        return '';
+    }
+});
 watch(() => props.business, business => { businessForm.name = business.name; businessForm.timezone = business.timezone; });
 function openStore(store?: Store, event?: Event) {
     dialogOpener.value = event?.currentTarget as HTMLElement || document.activeElement as HTMLElement;
@@ -62,7 +94,7 @@ async function saveBusiness() {
         <div class="record-list"><article v-for="warehouse in warehouses" :key="warehouse.id" class="record"><span class="record-icon">▦</span><div class="record-main"><strong>{{ warehouse.name }}</strong><p>{{ warehouse.is_default ? 'Almacén principal' : 'Almacén adicional' }}</p></div><span class="badge" :class="{ inactive: !warehouse.is_active }">{{ warehouse.is_active ? 'Activo' : 'Inactivo' }}</span><button v-if="permissions.includes('warehouses.manage')" class="button secondary" @click="openWarehouse(warehouse, $event)">Editar<span class="sr-only"> {{ warehouse.name }}</span></button></article></div>
         <div v-if="!warehouses.length" class="empty"><h3>Un lugar para cada producto.</h3><p>Crea el primer almacén de esta sucursal para preparar la operación.</p></div>
     </section>
-    <section v-if="page === 'settings'" class="panel settings-panel"><span class="eyebrow">IDENTIDAD DEL NEGOCIO</span><h2>Información del negocio</h2><form class="form-stack" @submit.prevent="saveBusiness"><label>Nombre comercial<input v-model="businessForm.name" required maxlength="160" :disabled="!permissions.includes('business.manage')"></label><label>Zona horaria<input v-model="businessForm.timezone" required :disabled="!permissions.includes('business.manage')"></label><div class="readonly-fields"><div><small>SISTEMA</small><strong>BShop</strong></div><div><small>MONEDA</small><strong>{{ business.default_currency }}</strong></div></div><button v-if="permissions.includes('business.manage')" class="button primary" :disabled="busy">{{ busy ? 'Guardando…' : 'Guardar cambios' }}</button><p v-else class="muted">Sólo el propietario puede editar estos datos.</p></form></section>
+    <section v-if="page === 'settings'" class="panel settings-panel"><span class="eyebrow">IDENTIDAD DEL NEGOCIO</span><h2>Información del negocio</h2><form class="form-stack" @submit.prevent="saveBusiness"><label>Nombre comercial<input v-model="businessForm.name" required maxlength="160" :disabled="!permissions.includes('business.manage')"></label><label>Zona horaria<select v-model="businessForm.timezone" required :disabled="!permissions.includes('business.manage')"><option v-for="tz in timezoneOptions" :key="tz.value" :value="tz.value">{{ tz.label }}</option></select><small v-if="timezoneLiveClock" class="muted">Hora actual en esta zona: <strong>{{ timezoneLiveClock }}</strong> (aplica al reinicio semanal de apartados y reportes).</small></label><div class="readonly-fields"><div><small>SISTEMA</small><strong>BShop</strong></div><div><small>MONEDA</small><strong>{{ business.default_currency }}</strong></div></div><button v-if="permissions.includes('business.manage')" class="button primary" :disabled="busy">{{ busy ? 'Guardando…' : 'Guardar cambios' }}</button><p v-else class="muted">Sólo el propietario puede editar estos datos.</p></form></section>
 
     <AppDialog :open="modal !== null" :return-focus="dialogOpener" :title="`${editId ? 'Editar' : 'Nueva ubicación:'} ${modal === 'store' ? 'sucursal' : 'almacén'}`" :busy="busy" @close="modal = null">
         <form id="location-form" class="form-stack" :aria-describedby="error ? 'location-error' : undefined" @submit.prevent="save">
