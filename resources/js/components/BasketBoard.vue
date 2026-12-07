@@ -303,7 +303,8 @@ async function load(target = 1) {
     listController = new AbortController();
     loading.value = true;
     try {
-        const periodParams = periodFilter.value.enabled
+        const isSearching = query.value.trim() !== '';
+        const periodParams = !isSearching && periodFilter.value.enabled
             ? (periodFilter.value.mode === 'custom'
                 ? { from: periodFilter.value.from, to: periodFilter.value.to }
                 : (periodFilter.value.week ? { week: periodFilter.value.week } : {}))
@@ -317,12 +318,6 @@ async function load(target = 1) {
         page.value = r.data.meta.current_page;
         lastPage.value = r.data.meta.last_page;
         total.value = r.data.meta.total;
-        if (!dirty.value && selectedId.value !== null && !cards.value.some((c) => c.id === selectedId.value)) {
-            selectedId.value = null;
-            selected.value = null;
-            draft.value = null;
-            quote.value = null;
-        }
     } catch (e) {
         if (token === listSequence && !axios.isCancel(e)) error.value = errorMessage(e);
     } finally {
@@ -374,7 +369,7 @@ async function select(id: number, discard = false) {
                     'Tu borrador se conserva, pero el apartado fue modificado. Actualiza antes de guardar.';
         }
         await nextTick();
-        if (innerWidth < 768) detail.value?.scrollIntoView({ block: 'start' });
+        detail.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (e) {
         if (token === selectSequence && !axios.isCancel(e)) error.value = errorMessage(e);
     } finally {
