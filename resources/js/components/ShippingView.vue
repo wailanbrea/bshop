@@ -5,6 +5,7 @@ import { api, errorMessage } from '../api';
 import { amount } from '../catalog';
 import { extractCleanPhone, looksLikeFullAddress, parseAddressText, pasteCleanPhone, readClipboardText } from '../lib/parseAddress';
 import type { Business, Store } from '../types';
+import ShippingScanFormsPanel from './ShippingScanFormsPanel.vue';
 
 type ShippingAddressForm = {
     name: string;
@@ -144,7 +145,7 @@ const root = computed(() => (props.store ? `/business/stores/${props.store.id}/s
 const canManageSettings = computed(() => props.permissions.includes('business.manage'));
 const canCreate = computed(() => props.permissions.includes('sales.create'));
 
-const activeTab = ref<'create' | 'history' | 'settings'>('create');
+const activeTab = ref<'create' | 'history' | 'batches' | 'settings'>('create');
 const mobileShowForm = ref(false);
 const showOrderPayFilter = ref(false);
 const showHistoryFilters = ref(false);
@@ -1201,6 +1202,9 @@ onUnmounted(() => {
                     <button type="button" class="button" :class="activeTab === 'history' ? 'primary' : 'secondary'" @click="activeTab = 'history'; notice = ''; error = ''; loadHistory(1)">
                         Imprimir y rastreo<template v-if="printableShipments.length"> ({{ printableShipments.length }})</template>
                     </button>
+                    <button type="button" class="button" :class="activeTab === 'batches' ? 'primary' : 'secondary'" @click="activeTab = 'batches'; notice = ''; error = ''">
+                        Lotes (SCAN Form)
+                    </button>
                     <button v-if="canManageSettings" type="button" class="button ship-config-btn" :class="activeTab === 'settings' ? 'primary' : 'secondary'" title="Configuración EasyPost" @click="activeTab = 'settings'; notice = ''; error = ''">
                         ⚙️ Config
                     </button>
@@ -1676,7 +1680,10 @@ onUnmounted(() => {
                 </article>
         </section>
 
-        <!-- TAB 3: EasyPost Settings -->
+        <!-- TAB 3: USPS Batches / SCAN Forms -->
+        <ShippingScanFormsPanel v-else-if="activeTab === 'batches'" :store="store" />
+
+        <!-- TAB 4: EasyPost Settings -->
         <section v-else-if="activeTab === 'settings' && canManageSettings" class="panel ship-settings">
             <h3>Conexión con EasyPost</h3>
             <p class="muted">Tus llaves se guardan cifradas en el servidor y nunca se exponen en el navegador.</p>

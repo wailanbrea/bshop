@@ -210,4 +210,25 @@ class EasyPostClient
 
         return $this->unwrap($response, 'No se pudo cancelar la recogida (Pickup) en EasyPost');
     }
+
+    /**
+     * Create a USPS SCAN Form (Manifest) for 1+ purchased shipments.
+     * EasyPost automatically creates the underlying Batch and returns form_url.
+     */
+    public function createScanForm(string $apiKey, array $easypostShipmentIds): array
+    {
+        $shipments = array_map(fn (string $id) => ['id' => $id], array_values($easypostShipmentIds));
+        $response = $this->client($apiKey)->post('/scan_forms', [
+            'shipments' => $shipments,
+        ]);
+
+        return $this->unwrap($response, 'No se pudo generar el SCAN Form (Lote) en EasyPost');
+    }
+
+    public function getScanForm(string $apiKey, string $scanFormId): array
+    {
+        $response = $this->client($apiKey)->get('/scan_forms/'.rawurlencode($scanFormId));
+
+        return $this->unwrap($response, 'No se pudo consultar el estado del SCAN Form en EasyPost');
+    }
 }
