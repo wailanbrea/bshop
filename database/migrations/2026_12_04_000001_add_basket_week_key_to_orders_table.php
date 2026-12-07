@@ -40,7 +40,7 @@ return new class extends Migration
                 }
             });
 
-        $existingIndexes = collect(DB::select('SHOW INDEX FROM orders'))->pluck('Key_name')->unique()->all();
+        $existingIndexes = collect(Schema::getIndexes('orders'))->pluck('name')->unique()->all();
 
         Schema::table('orders', function (Blueprint $table) use ($existingIndexes) {
             if (! in_array('uq_basket_store_week_number', $existingIndexes, true)) {
@@ -57,7 +57,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        $existingIndexes = collect(DB::select('SHOW INDEX FROM orders'))->pluck('Key_name')->unique()->all();
+        $existingIndexes = collect(Schema::getIndexes('orders'))->pluck('name')->unique()->all();
 
         Schema::table('orders', function (Blueprint $table) use ($existingIndexes) {
             if (in_array('orders_store_kind_created_idx', $existingIndexes, true)) {

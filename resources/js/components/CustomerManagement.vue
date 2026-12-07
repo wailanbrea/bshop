@@ -187,6 +187,7 @@ onMounted(() => {
                     <div class="profile-badges-row">
                         <span class="profile-status" :class="{'is-archived':customer.status === 'archived'}"><i aria-hidden="true"></i>{{ customer.status === 'archived' ? 'Archivado' : 'Activo' }}</span>
                         <span v-if="customer.allow_reservation_without_deposit" class="profile-trust-badge">✓ Clienta de confianza (sin depósito)</span>
+                        <span v-if="summary?.roulette_prizes?.length" class="profile-prize-badge">🏆 {{ summary.roulette_prizes.length }} {{ summary.roulette_prizes.length === 1 ? 'premio ganado' : 'premios ganados' }}</span>
                     </div>
                 </div>
                 <button v-if="manage" type="button" class="button primary profile-edit" :disabled="!canChange" @click="open('update',$event)"><AppIcon name="edit" :size="18" />Editar cliente</button>
@@ -224,6 +225,37 @@ onMounted(() => {
                 <section v-if="canSummary && summary?.open_baskets.length" class="profile-orders" aria-label="Apartados abiertos del cliente">
                     <div class="profile-section-heading"><h4>Apartados abiertos</h4><span class="profile-order-count">{{ summary.open_baskets.length }}</span></div>
                     <button v-for="basket in summary.open_baskets" :key="basket.id" type="button" class="profile-order" :aria-label="'Abrir apartado #' + basket.id" @click="emit('openOrder',basket.id)"><span class="order-icon" aria-hidden="true"><AppIcon name="bag" :size="20" /></span><span class="order-description"><strong>Apartado #{{ basket.id }}</strong><small>{{ basket.status === 'confirmed' ? 'Facturado' : basket.status === 'fulfilled' ? 'Entregado' : 'Reserva activa' }}</small></span><span class="order-total"><small>Total</small><strong>{{ amount(basket.total, summary.currency || currency || 'USD') }}</strong></span><AppIcon name="arrow" :size="18" /></button>
+                </section>
+                <section v-if="canSummary" class="profile-prizes" aria-label="Premios ganados en la ruleta">
+                    <div class="profile-section-heading">
+                        <h4>🏆 Premios ganados (Ruleta)</h4>
+                        <span class="profile-order-count">{{ summary?.roulette_prizes?.length ?? 0 }}</span>
+                    </div>
+                    <p v-if="!summary" class="muted history-empty">Cargando premios…</p>
+                    <p v-else-if="!summary.roulette_prizes?.length" class="muted history-empty">Este cliente aún no tiene premios ganados en la ruleta.</p>
+                    <div v-else class="prizes-list">
+                        <article v-for="prize in summary.roulette_prizes" :key="prize.id" class="prize-history-card">
+                            <div class="prize-history-head">
+                                <strong class="prize-history-title">🎁 {{ prize.prize_title }}</strong>
+                                <span class="prize-history-date">{{ formatOrderDate(prize.drawn_at) }}</span>
+                            </div>
+                            <p v-if="prize.prize_description" class="prize-history-note">{{ prize.prize_description }}</p>
+                            <div class="prize-history-foot">
+                                <span class="muted small-text">
+                                    {{ prize.mode === 'baskets' ? 'Ruleta de Apartados' : 'Top Clientes' }}
+                                    <template v-if="prize.period_label"> · {{ prize.period_label }}</template>
+                                </span>
+                                <button
+                                    v-if="prize.winner_order_id"
+                                    type="button"
+                                    class="text-button prize-order-link"
+                                    @click="emit('openOrder', prize.winner_order_id)"
+                                >
+                                    Ver apartado →
+                                </button>
+                            </div>
+                        </article>
+                    </div>
                 </section>
                 <section v-if="canSummary" class="profile-history" aria-label="Historial de compras del cliente">
                     <div class="profile-section-heading">
@@ -405,4 +437,14 @@ onMounted(() => {
     .order-total { flex-basis:calc(100% - 64px); margin-left:52px; text-align:left; }
 }
 .profile-quick-links { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.profile-prize-badge { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:999px; background:#fef3c7; color:#92400e; font-size:12px; font-weight:700; }
+.profile-prizes { display:grid; gap:10px; }
+.prizes-list { display:grid; gap:8px; }
+.prize-history-card { border:1px solid #ece4ff; border-radius:12px; padding:12px 14px; background:linear-gradient(135deg, #fbf9ff 0%, #fff9fc 100%); display:grid; gap:6px; }
+.prize-history-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; }
+.prize-history-title { font-size:14px; color:#2b1f4e; }
+.prize-history-date { font-size:12px; font-weight:600; color:#6c3bf4; white-space:nowrap; }
+.prize-history-note { margin:0; font-size:13px; color:#5b537a; }
+.prize-history-foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.prize-order-link { font-size:12px; font-weight:700; padding:0; }
 </style>

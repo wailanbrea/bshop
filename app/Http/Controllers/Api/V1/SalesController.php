@@ -250,6 +250,27 @@ class SalesController extends Controller
             ])->values(),
         ])->values();
 
-        return response()->json(['data' => ['customer' => $customer, 'currency' => BusinessProfile::current()->default_currency, 'credit_available' => $credit, 'refunded_total' => $refunded, 'pending_returns' => DB::table('sales_returns')->where('store_id', $context->store()->id)->where('customer_id', $customer->id)->where('status', 'received')->count(), 'invoiced_total' => $invoicedTotal, 'paid_total' => $paidTotal, 'pending_total' => $due, 'purchase_count' => $orders->whereIn('status', ['fulfilled', 'confirmed'])->count(), 'last_purchase_at' => $orders->firstWhere('status', 'fulfilled')?->created_at?->toIso8601String(), 'open_baskets' => $open->map(fn ($o) => ['id' => $o->id, 'status' => $o->status, 'total' => $positions[$o->id]['net_total']])->values(), 'purchase_history' => $purchaseHistory]]);
+        $roulettePrizes = \Illuminate\Support\Facades\Schema::hasTable('roulette_draws')
+            ? \App\Models\RouletteDraw::where('store_id', $context->store()->id)
+                ->where('winner_customer_id', $customer->id)
+                ->orderByDesc('drawn_at')
+                ->orderByDesc('id')
+                ->limit(50)
+                ->get()
+                ->map(fn ($d) => [
+                    'id' => $d->id,
+                    'prize_type' => $d->prize_type,
+                    'prize_title' => $d->prize_title,
+                    'prize_description' => $d->prize_description,
+                    'mode' => $d->mode,
+                    'period_label' => $d->period_label,
+                    'winner_order_id' => $d->winner_order_id,
+                    'winner_label' => $d->winner_label,
+                    'winner_amount' => (string) $d->winner_amount,
+                    'drawn_at' => $d->drawn_at?->toIso8601String(),
+                ])->values()
+            : collect();
+
+        return response()->json(['data' => ['customer' => $customer, 'currency' => BusinessProfile::current()->default_currency, 'credit_available' => $credit, 'refunded_total' => $refunded, 'pending_returns' => DB::table('sales_returns')->where('store_id', $context->store()->id)->where('customer_id', $customer->id)->where('status', 'received')->count(), 'invoiced_total' => $invoicedTotal, 'paid_total' => $paidTotal, 'pending_total' => $due, 'purchase_count' => $orders->whereIn('status', ['fulfilled', 'confirmed'])->count(), 'last_purchase_at' => $orders->firstWhere('status', 'fulfilled')?->created_at?->toIso8601String(), 'open_baskets' => $open->map(fn ($o) => ['id' => $o->id, 'status' => $o->status, 'total' => $positions[$o->id]['net_total']])->values(), 'purchase_history' => $purchaseHistory, 'roulette_prizes' => $roulettePrizes]]);
     }
 }

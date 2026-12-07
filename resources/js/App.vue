@@ -60,6 +60,7 @@ const ReservationSettings = lazyView(() => import('./components/ReservationSetti
 const SalesControlView = lazyView(() => import('./components/SalesControlView.vue'));
 const ShippingView = lazyView(() => import('./components/ShippingView.vue'));
 const ShippingPickupsView = lazyView(() => import('./components/ShippingPickupsView.vue'));
+const RouletteView = lazyView(() => import('./components/RouletteView.vue'));
 const HelpCenterView = lazyView(() => import('./components/HelpCenterView.vue'));
 import {salesControlText} from './locales/es/salesControl';
 import { useVisualViewport } from './composables/useVisualViewport';
@@ -98,6 +99,7 @@ function resolveInitialPage(): string {
     const p = location.pathname === '/app/configuracion' ? 'settings'
         : location.pathname.includes('/ayuda') ? 'help'
         : location.pathname.includes('/recogidas') ? 'pickups'
+        : location.pathname.includes('/ruleta') ? 'roulette'
         : location.pathname.includes('/envios') ? 'shipping'
         : location.pathname.includes('/mensajes') ? 'whatsapp-inbox'
         : location.pathname.includes('/vista-cliente') ? 'customer-links'
@@ -128,7 +130,7 @@ const waToast = ref<{ conversation_id: number; sender_name: string; preview: str
 let lastSeenInboundMsgId: number | null = null;
 let waToastTimer: ReturnType<typeof setTimeout> | null = null;
 let waPollInterval: ReturnType<typeof setInterval> | null = null;
-const nav = computed(() => [{ id: 'overview', label: 'Vista general', icon: 'home', badge: 0 }, ...(workspace.value?.permissions.includes('sales.view') && workspace.value?.permissions.includes('customers.view') ? [{ id: 'receivables', label: 'Cuentas por cobrar', icon: 'document', badge: 0 }] : []), ...(workspace.value?.permissions.includes('sales.view') ? [{ id: 'sales', label: 'Ventas', icon: 'cart', badge: 0 },{id:'history',label:salesControlText.navigation,icon:'document', badge: 0},{id:'baskets',label:'Apartados',icon:'bag', badge: 0},{id:'shipping',label:'Envíos',icon:'box', badge: 0},{id:'whatsapp-inbox',label:'Mensajes WhatsApp',icon:'chat', badge: waUnreadCount.value}] : []), ...(workspace.value?.permissions.includes('customers.view') ? [{ id: 'customers', label: 'Clientes', icon: 'users', badge: 0 }] : []), ...(workspace.value?.permissions.includes('catalog.view') || workspace.value?.permissions.includes('inventory.view') ? [{ id: 'catalog', label: 'Productos', icon: 'box', badge: 0 }] : []), ...(workspace.value?.permissions.includes('invoices.view') ? [{ id: 'invoices', label: 'Facturas', icon: 'document', badge: 0 }] : []), { id: 'settings', label: 'Configuración', icon: 'settings', badge: 0 }, { id: 'help', label: 'Ayuda y guía', icon: 'document', badge: 0 }]);
+const nav = computed(() => [{ id: 'overview', label: 'Vista general', icon: 'home', badge: 0 }, ...(workspace.value?.permissions.includes('sales.view') && workspace.value?.permissions.includes('customers.view') ? [{ id: 'receivables', label: 'Cuentas por cobrar', icon: 'document', badge: 0 }] : []), ...(workspace.value?.permissions.includes('sales.view') ? [{ id: 'sales', label: 'Ventas', icon: 'cart', badge: 0 },{id:'history',label:salesControlText.navigation,icon:'document', badge: 0},{id:'baskets',label:'Apartados',icon:'bag', badge: 0},{id:'roulette',label:'Ruleta',icon:'roulette', badge: 0},{id:'shipping',label:'Envíos',icon:'box', badge: 0},{id:'whatsapp-inbox',label:'Mensajes WhatsApp',icon:'chat', badge: waUnreadCount.value}] : []), ...(workspace.value?.permissions.includes('customers.view') ? [{ id: 'customers', label: 'Clientes', icon: 'users', badge: 0 }] : []), ...(workspace.value?.permissions.includes('catalog.view') || workspace.value?.permissions.includes('inventory.view') ? [{ id: 'catalog', label: 'Productos', icon: 'box', badge: 0 }] : []), ...(workspace.value?.permissions.includes('invoices.view') ? [{ id: 'invoices', label: 'Facturas', icon: 'document', badge: 0 }] : []), { id: 'settings', label: 'Configuración', icon: 'settings', badge: 0 }, { id: 'help', label: 'Ayuda y guía', icon: 'document', badge: 0 }]);
 const store = computed(() => workspace.value?.stores.find(s => s.id === storeId.value));
 watch(() => store.value?.id, (id) => { loadStorePaymentMethods(id); lastSeenInboundMsgId = null; checkWhatsAppUnread(true); }, { immediate: true });
 
@@ -258,7 +260,7 @@ async function loadWorkspace() {
         workspace.value = result; storeId.value = preferredStore(result);
         if (HIDDEN_PAGES.has(page.value)) { page.value = 'overview'; if (!invitationToken.value) history.replaceState({}, '', '/'); }
         if (['team','employees'].includes(page.value) && !result.permissions.includes('members.manage')) page.value = 'overview';
-        if (['sales','baskets','history','shipping','pickups','whatsapp-inbox'].includes(page.value) && !result.permissions.includes('sales.view')) page.value = 'overview';
+        if (['sales','baskets','history','shipping','pickups','roulette','whatsapp-inbox'].includes(page.value) && !result.permissions.includes('sales.view')) page.value = 'overview';
         if (['receivables','weekly'].includes(page.value) && (!result.permissions.includes('sales.view') || !result.permissions.includes('customers.view'))) page.value = 'overview';
         await loadWarehouses();
     } catch (e) { if (version === workspaceRequest) error.value = errorMessage(e); }
@@ -291,7 +293,7 @@ async function logout() {
     try { await api.post('/logout'); session.value = null; workspace.value = null; warehouses.value = []; if (!invitationToken.value) history.replaceState({}, '', '/login'); }
     catch (e) { error.value = errorMessage(e); }
 }
-function navigate(id: string) { if (HIDDEN_PAGES.has(id)) id = 'overview'; page.value = id; if (id === 'sales') { salesVisited.value = true; history.replaceState({}, '', '/app/ventas'); } else if(id==='shipping')history.replaceState({},'', '/app/envios'); else if(id==='pickups')history.replaceState({},'', '/app/recogidas'); else if(id==='whatsapp-inbox')history.replaceState({},'', '/app/mensajes'); else if(id==='customer-links')history.replaceState({},'', '/app/vista-cliente');else if(id==='history')history.replaceState({},'', '/app/historial-ventas');else if(id==='weekly')history.replaceState({},'', '/app/cuentas-semanales');else if(id==='employees')history.replaceState({},'', '/app/vendedores');else if(id==='receivables')history.replaceState({},'', '/app/cxc');else if(id==='baskets')history.replaceState({},'', '/app/apartados');else if(id==='settings')history.replaceState({},'', '/app/configuracion');else if (!invitationToken.value) history.replaceState({}, '', '/'); menuOpen.value = false; window.scrollTo({ top: 0, behavior: 'auto' }); }
+function navigate(id: string) { if (HIDDEN_PAGES.has(id)) id = 'overview'; page.value = id; if (id === 'sales') { salesVisited.value = true; history.replaceState({}, '', '/app/ventas'); } else if(id==='shipping')history.replaceState({},'', '/app/envios'); else if(id==='pickups')history.replaceState({},'', '/app/recogidas'); else if(id==='roulette')history.replaceState({},'', '/app/ruleta'); else if(id==='whatsapp-inbox')history.replaceState({},'', '/app/mensajes'); else if(id==='customer-links')history.replaceState({},'', '/app/vista-cliente');else if(id==='history')history.replaceState({},'', '/app/historial-ventas');else if(id==='weekly')history.replaceState({},'', '/app/cuentas-semanales');else if(id==='employees')history.replaceState({},'', '/app/vendedores');else if(id==='receivables')history.replaceState({},'', '/app/cxc');else if(id==='baskets')history.replaceState({},'', '/app/apartados');else if(id==='settings')history.replaceState({},'', '/app/configuracion');else if (!invitationToken.value) history.replaceState({}, '', '/'); menuOpen.value = false; window.scrollTo({ top: 0, behavior: 'auto' }); }
 async function openSavedOrder(id?: number) { navigate('baskets'); await nextTick(); if(id)await basketBoard.value?.select(id); }
 async function invitationAccepted() { invitationToken.value = ''; history.replaceState({}, '', '/'); await loadSession(); }
 function onVisibilityChange() { if (!document.hidden) checkWhatsAppUnread(false); }
@@ -353,6 +355,7 @@ onUnmounted(() => { unlockMenu?.(); if (waPollInterval) clearInterval(waPollInte
                     <InvoicesView v-else-if="page === 'invoices' && workspace.permissions.includes('invoices.view')" :key="store?.id || 'none'" :store="store" @open-order="openSavedOrder" />
                     <BasketBoard v-else-if="page==='baskets'&&workspace.permissions.includes('sales.view')" ref="basketBoard" :key="store?.id||'none'" :actor-id="session.user.id" :active="page==='baskets'" :business="workspace.business" :store="store" :warehouses="warehouses" :permissions="workspace.permissions" @context-locked="basketContextLocked=$event" />
                     <ShippingView v-else-if="page==='shipping'&&workspace.permissions.includes('sales.view')" :key="store?.id||'none'" :business="workspace.business" :store="store" :permissions="workspace.permissions" />
+                    <RouletteView v-else-if="page==='roulette'&&workspace.permissions.includes('sales.view')" :key="store?.id||'none'" :business="workspace.business" :store="store" :permissions="workspace.permissions" />
                     <ShippingPickupsView v-else-if="!HIDDEN_PAGES.has(page) && page==='pickups'&&workspace.permissions.includes('sales.view')" :key="store?.id||'none'" :business="workspace.business" :store="store" :permissions="workspace.permissions" />
                     <WhatsAppInboxView v-else-if="page==='whatsapp-inbox'&&workspace.permissions.includes('sales.view')" :key="store?.id||'none'" :store="store" :permissions="workspace.permissions" :initial-conversation-id="waTargetConversationId" @open-order="openSavedOrder" @open-settings="openWhatsAppSettings" @read-updated="checkWhatsAppUnread(true)" />
                     <TeamView v-else-if="!HIDDEN_PAGES.has(page) && page === 'team'" :business="workspace.business" @access-changed="refreshAccess" />
