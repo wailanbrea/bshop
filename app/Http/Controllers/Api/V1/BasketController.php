@@ -20,7 +20,7 @@ class BasketController extends Controller
     {
         $data = $request->validate([
             'q' => ['nullable', 'string', 'max:120'],
-            'filter' => ['nullable', 'in:all,open,without_deposit,invoiced,invoice_sent,paid,shipped'],
+            'filter' => ['nullable', 'in:all,open,without_deposit,invoiced,invoice_sent,paid,shipped,cancelled'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'in:4,16,36'],
             'week' => ['nullable', 'regex:/^(current|\d{4}-\d{2}-\d{2})$/'],
@@ -58,7 +58,9 @@ class BasketController extends Controller
             $query->where(fn ($q) => $q->whereRaw("c.full_name LIKE ? ESCAPE '!'", [$pattern])->orWhereRaw("c.phone LIKE ? ESCAPE '!'", [$pattern])->orWhereRaw("basket_number LIKE ? ESCAPE '!'", [$pattern]));
         }
         $filter = $data['filter'] ?? 'open';
-        if ($filter !== 'all') {
+        if ($filter === 'cancelled') {
+            $query->where('orders.status', 'cancelled');
+        } elseif ($filter !== 'all') {
             $query->where('orders.status', '!=', 'cancelled');
         }
         if ($filter === 'open') {

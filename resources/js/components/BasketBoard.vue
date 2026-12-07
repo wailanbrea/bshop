@@ -259,6 +259,7 @@ const filters = [
     ['invoice_sent', 'Factura enviada'],
     ['paid', 'Pagado'],
     ['shipped', 'Enviado'],
+    ['cancelled', 'Cancelados'],
 ];
 let listSequence = 0;
 let selectSequence = 0;
