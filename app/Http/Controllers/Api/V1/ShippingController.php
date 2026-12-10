@@ -211,9 +211,9 @@ class ShippingController extends Controller
         );
         $applyFilter = function ($query, string $mode) use ($hasLabel, $dispatched) {
             if ($mode === 'without_label') {
-                $query->whereNotExists($hasLabel);
+                $query->whereNot($dispatched)->whereNotExists($hasLabel);
             } elseif ($mode === 'with_label') {
-                $query->whereExists($hasLabel);
+                $query->whereNot($dispatched)->whereExists($hasLabel);
             } elseif ($mode === 'shipped') {
                 $query->where($dispatched);
             }

@@ -1268,7 +1268,7 @@ onUnmounted(() => {
                 <div class="ship-search-row">
                     <input v-model="orderSearch" type="search" placeholder="Buscar pedido o clienta…" @input="loadPendingOrders" />
                 </div>
-                <p class="muted">Filtros de etiqueta y despacho (pueden coincidir).</p>
+                <p class="muted">Cada pedido aparece en una sola categoría; «Todos» los incluye a todos.</p>
                 <div class="ship-order-filters ship-pill-scroll" role="group" aria-label="Filtrar pedidos por estado de envío">
                     <button type="button" class="ship-filter-pill is-without-label" :class="{ active: orderFilter === 'without_label' }" @click="orderFilter = 'without_label'">
                         Sin etiqueta ({{ orderCounts.without_label }})

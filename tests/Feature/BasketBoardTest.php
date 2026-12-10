@@ -306,8 +306,25 @@ class BasketBoardTest extends TestCase
         $shipment->update(['tracking_status' => 'in_transit']);
         $this->getJson("$root/pending-orders?filter=shipped")->assertOk()
             ->assertJsonPath('data.0.dispatch_source', 'carrier');
-        $this->getJson("$root/pending-orders?filter=with_label")->assertOk()->assertJsonCount(1, 'data');
+        $this->getJson("$root/pending-orders?filter=with_label")->assertOk()->assertJsonCount(0, 'data')
+            ->assertJsonPath('counts.without_label', 0)->assertJsonPath('counts.with_label', 0)
+            ->assertJsonPath('counts.shipped', 1)->assertJsonPath('counts.all', 1);
         $this->getJson("$root/shipments?status=purchased&dispatch_status=shipped")->assertOk()->assertJsonCount(1, 'data');
+        $withoutLabel = $this->basket(Customer::factory()->create(['store_id' => $this->store]));
+        $this->edit($withoutLabel, 0, '1')->assertOk();
+        $this->postJson($this->root()."/sales/orders/$withoutLabel/payment", [
+            'version' => 1, 'request_key' => (string) Str::uuid(), 'amount' => '25', 'payment_method' => 'cash',
+        ])->assertOk();
+        $this->getJson("$root/pending-orders?filter=without_label")->assertOk()
+            ->assertJsonPath('data.0.id', $withoutLabel)->assertJsonPath('counts.all', 2);
+        DB::table('orders')->where('id', $withoutLabel)->update(['shipped_at' => now()]);
+        DB::table('audit_logs')->insert([
+            'event' => 'basket.dispatched', 'entity_type' => 'orders', 'entity_id' => $withoutLabel, 'occurred_at' => now(),
+        ]);
+        $this->getJson("$root/pending-orders?filter=without_label")->assertOk()->assertJsonCount(0, 'data')
+            ->assertJsonPath('counts.without_label', 0)->assertJsonPath('counts.with_label', 0)
+            ->assertJsonPath('counts.shipped', 2)->assertJsonPath('counts.all', 2);
+        $this->getJson("$root/pending-orders?filter=shipped")->assertOk()->assertJsonCount(2, 'data');
     }
 
     public function test_shipping_orders_report_payment_and_invoice_separately_from_the_label(): void

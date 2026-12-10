@@ -271,8 +271,8 @@ test('shipping cards and selected details keep print and dispatch states consist
     ];
     await page.route('**/shipping/pending-orders**', route => {
         const filter = new URL(route.request().url()).searchParams.get('filter');
-        const data = orders.filter(order => filter === 'all' || (filter === 'without_label' && !order.latest_shipment) || (filter === 'with_label' && !!order.latest_shipment) || (filter === 'shipped' && order.shipping_stage === 'shipped'));
-        return route.fulfill({json: {data, counts: {without_label: 1, with_label: 2, shipped: 1, all: 3}}});
+        const data = orders.filter(order => filter === 'all' || (filter === 'without_label' && order.shipping_stage !== 'shipped' && !order.latest_shipment) || (filter === 'with_label' && order.shipping_stage !== 'shipped' && !!order.latest_shipment) || (filter === 'shipped' && order.shipping_stage === 'shipped'));
+        return route.fulfill({json: {data, counts: {without_label: 1, with_label: 1, shipped: 1, all: 3}}});
     });
     await page.goto('/app/envios');
     const firstShippingCard = page.getByRole('button', {name: /#1.*Cliente QA/});
