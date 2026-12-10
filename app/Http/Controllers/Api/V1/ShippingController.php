@@ -367,8 +367,7 @@ class ShippingController extends Controller
             'events' => fn ($q) => $q->limit(25),
         ])
             ->where('store_id', $storeId)
-            ->whereDoesntHave('order', fn ($order) => $order->where('status', 'cancelled'))
-            ->orderByDesc('id');
+            ->whereDoesntHave('order', fn ($order) => $order->where('status', 'cancelled'));
 
         if (in_array($status, ['quoted', 'purchasing', 'purchased', 'voided'], true)) {
             $query->where('status', $status);
@@ -388,13 +387,16 @@ class ShippingController extends Controller
             $query->whereRaw("carrier LIKE ? ESCAPE '!'", [$pattern]);
         }
         if ($printStatus === 'unprinted') {
-            $query->whereNull('printed_at')
-                ->where(fn ($w) => $w->whereNull('tracking_status')
-                    ->orWhereNotIn('tracking_status', Shipment::DISPATCHED_TRACKING_STATUSES));
+            $query->whereNull('printed_at');
         } elseif ($printStatus === 'printed') {
-            $query->where(fn ($w) => $w->whereNotNull('printed_at')
-                ->orWhereIn('tracking_status', Shipment::DISPATCHED_TRACKING_STATUSES));
+            $query->whereNotNull('printed_at');
         }
+        if ($printStatus === 'all') {
+            $query->orderByRaw('CASE WHEN printed_at IS NULL THEN 0 ELSE 1 END');
+        }
+        $query->orderByRaw(in_array($printStatus, ['printed', 'all'], true)
+            ? 'COALESCE(printed_at, purchased_at, created_at) DESC'
+            : 'COALESCE(purchased_at, created_at) DESC')->orderByDesc('id');
         if ($q !== '') {
             $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q).'%';
             $query->where(function ($w) use ($pattern) {
@@ -883,15 +885,12 @@ class ShippingController extends Controller
             ->orderByDesc('id');
 
         if (! $allowReprint) {
-            $query->whereNull('printed_at')
-                ->where(fn ($w) => $w->whereNull('tracking_status')
-                    ->orWhereNotIn('tracking_status', Shipment::DISPATCHED_TRACKING_STATUSES));
+            $query->whereNull('printed_at');
         }
 
         $shipments = $query->get();
 
         $labels = [];
-        $now = now();
         foreach ($shipments as $s) {
             $labelUrl = (string) $s->label_url;
             $candidateUrls = array_values(array_unique(array_filter([$labelUrl])));
@@ -941,13 +940,6 @@ class ShippingController extends Controller
                 } catch (\Throwable) {
                     continue;
                 }
-            }
-
-            if ($fileBase64 !== null) {
-                $s->forceFill([
-                    'printed_at' => $now,
-                    'print_count' => ((int) $s->print_count) + 1,
-                ])->save();
             }
 
             $labels[] = [
