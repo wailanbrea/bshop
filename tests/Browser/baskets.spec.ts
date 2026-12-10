@@ -253,7 +253,7 @@ test('shipping label candidates show payment separately from the label', async (
     await expect(paid).toHaveCount(0);
 });
 
-test('shipping cards and selected details keep print and dispatch states consistent', async ({page, board: _state}) => {
+test('shipping cards and selected details keep print and dispatch states consistent', async ({page, board: _state}, testInfo) => {
     await page.route('**/shipping/settings', route => route.fulfill({json: {data: {
         mode: 'production', active_key_configured: true, label_format: 'PDF', label_size: '4x6', package_presets: [],
     }}}));
@@ -275,8 +275,15 @@ test('shipping cards and selected details keep print and dispatch states consist
         return route.fulfill({json: {data, counts: {without_label: 1, with_label: 2, shipped: 1, all: 3}}});
     });
     await page.goto('/app/envios');
+    const firstShippingCard = page.getByRole('button', {name: /#1.*Cliente QA/});
+    await expect(firstShippingCard).toHaveAttribute('aria-pressed', 'false');
+    await expect(firstShippingCard).not.toContainText('Ver detalle');
+    expect(await firstShippingCard.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await firstShippingCard.screenshot({path: testInfo.outputPath('tarjeta-envio.png')});
+    await firstShippingCard.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.ship-order-card.is-selected')).toHaveAttribute('aria-pressed', 'true');
     const detail = page.getByLabel('Estado del pedido seleccionado');
-    await page.getByRole('button', {name: /#1.*Cliente QA/}).click();
     await expect(detail).toContainText('Etiqueta: sin crear');
     await expect(detail).toContainText('Despacho: pendiente');
     if (await page.getByRole('button', {name: '← Pedidos'}).isVisible()) await page.getByRole('button', {name: '← Pedidos'}).click();

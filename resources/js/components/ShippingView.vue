@@ -89,6 +89,10 @@ type PendingOrder = {
     } | null;
 };
 
+function customerInitials(name?: string | null): string {
+    return (name || '').trim().split(/\s+/u).filter(Boolean).slice(0, 2).map(part => Array.from(part)[0]?.toLocaleUpperCase() || '').join('') || '—';
+}
+
 type RateOption = {
     id: string;
     carrier: string;
@@ -1287,36 +1291,43 @@ onUnmounted(() => {
                         type="button"
                         class="ship-order-card"
                         :class="{ 'is-selected': selectedOrderId === order.id }"
+                        :aria-pressed="selectedOrderId === order.id"
                         @click="selectPendingOrder(order)"
                     >
-                        <div class="ship-order-top">
-                            <strong>#{{ order.number }}</strong>
-                            <span class="ship-price">{{ amount(order.grand_total, order.currency) }}</span>
-                        </div>
-                        <span class="ship-order-name">{{ order.customer?.full_name || 'Sin cliente' }}</span>
-                        <small v-if="order.created_at" class="muted">
-                            Creado: <time :datetime="order.created_at">{{ formatDateTime(order.created_at) }}</time>
-                        </small>
-                        <div class="ship-order-badges">
-                            <span class="ship-mini-pill" :class="order.paid ? 'is-prod' : 'is-warn'">
-                                {{ order.paid ? 'Pagado' : Number(order.paid_total) > 0 ? 'Abono parcial' : 'Pendiente de pago' }}
+                        <span class="ship-card-body">
+                            <span class="ship-order-top">
+                                <span class="ship-card-heading">
+                                    <span class="ship-card-id">#{{ order.number }}</span>
+                                    <span v-if="order.created_at" class="ship-card-date">◷ <time :datetime="order.created_at">{{ formatDateTime(order.created_at) }}</time></span>
+                                </span>
+                                <span class="ship-card-total"><small>Total</small><strong class="ship-price">{{ amount(order.grand_total, order.currency) }}</strong></span>
                             </span>
-                            <span v-if="order.order_kind === 'reservation'" class="ship-mini-pill is-test">
-                                {{ order.closed ? 'Cerrado' : 'Abierto' }}
+                            <span class="ship-order-badges">
+                                <span class="ship-mini-pill" :class="order.paid ? 'is-prod' : 'is-warn'">
+                                    {{ order.paid ? 'Pagado' : Number(order.paid_total) > 0 ? 'Abono parcial' : 'Pendiente de pago' }}
+                                </span>
+                                <span v-if="order.order_kind === 'reservation'" class="ship-mini-pill is-test">
+                                    {{ order.closed ? 'Cerrado' : 'Abierto' }}
+                                </span>
+                                <span v-if="order.invoice_generated" class="ship-mini-pill is-test">
+                                    {{ order.invoice_sent ? 'Factura enviada' : 'Factura generada' }}
+                                </span>
                             </span>
-                            <span v-if="order.invoice_generated" class="ship-mini-pill is-test">
-                                {{ order.invoice_sent ? 'Factura enviada' : 'Factura generada' }}
+                            <span v-if="!order.paid && order.pending_total != null" class="ship-card-date">Saldo pendiente: {{ amount(order.pending_total, order.currency) }}</span>
+                            <span class="ship-card-customer">
+                                <span class="ship-card-person"><span class="ship-card-avatar" aria-hidden="true">{{ customerInitials(order.customer?.full_name) }}</span><span class="ship-order-name">{{ order.customer?.full_name || 'Sin cliente' }}</span></span>
+                                <span class="ship-card-address">{{ order.customer?.shipping_address?.street1 || 'Sin dirección guardada' }}</span>
                             </span>
-                        </div>
-                        <small v-if="!order.paid && order.pending_total != null" class="muted">Saldo pendiente: {{ amount(order.pending_total, order.currency) }}</small>
-                        <small class="muted">{{ order.customer?.shipping_address?.street1 || 'Sin dirección guardada' }}</small>
-                        <div class="ship-order-badges">
+                        </span>
+                        <span class="ship-card-footer">
+                            <span class="ship-card-meta">
                             <span class="ship-mini-pill">Etiqueta: {{ order.latest_shipment ? 'creada' : 'sin crear' }}</span>
                             <span v-if="order.latest_shipment" class="ship-mini-pill">Impresión: {{ order.latest_shipment.printed_at ? 'confirmada' : 'pendiente' }}</span>
                             <span class="ship-mini-pill">Despacho: {{ order.dispatch_source === 'carrier' ? 'confirmado por transportista' : order.dispatch_source === 'manual' ? 'confirmado manualmente' : order.dispatch_source === 'unverified' ? 'por verificar' : 'pendiente' }}</span>
                             <span v-if="order.latest_shipment" class="ship-mini-pill">Rastreo: {{ trackingLabels[order.latest_shipment.tracking_status || ''] || 'información pendiente' }}</span>
-                            <small v-if="order.latest_shipment?.tracking_code" class="muted">{{ order.latest_shipment.carrier }} · {{ order.latest_shipment.tracking_code }}</small>
-                        </div>
+                            <span v-if="order.latest_shipment?.tracking_code" class="ship-card-tracking">{{ order.latest_shipment.carrier }} · {{ order.latest_shipment.tracking_code }}</span>
+                            </span>
+                        </span>
                     </button>
                 </div>
             </section>
@@ -1885,10 +1896,28 @@ onUnmounted(() => {
 .ship-mini-pill.is-test { background: #f2ebff; color: #532ea8; }
 .ship-mini-pill.is-prod { background: #e8f8f0; color: #1c6b45; }
 .ship-mini-pill.is-warn { background: #fff6e6; color: #8c5a08; }
-.ship-order-card { display: grid; gap: 3px; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid #e6e0f2; background: #fff; cursor: pointer; font: inherit; }
-.ship-order-card.is-selected { background: #f3eeff; border-color: #6b46d9; }
-.ship-order-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.ship-order-name { font-size: 13.5px; font-weight: 600; color: #2f2544; }
+.ship-order-card { display: block; min-width: 0; width: 100%; text-align: left; padding: 0; border-radius: 14px; border: 1px solid #e2e8f0; background: #fff; color: #0f172a; cursor: pointer; font: inherit; transition: border-color .18s ease, box-shadow .18s ease; }
+.ship-order-card:hover { border-color: #cbd5e1; box-shadow: 0 8px 24px -6px rgb(15 23 42 / .08); }
+.ship-order-card:focus-visible { outline: 3px solid #6435ed; outline-offset: 2px; }
+.ship-order-card.is-selected { border-color: #6435ed; box-shadow: 0 0 0 1px #6435ed; }
+.ship-card-body { display: grid; gap: 12px; padding: 16px 16px 14px; }
+.ship-order-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.ship-card-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7px; min-width: 0; }
+.ship-card-id { font-size: 16px; font-weight: 700; }
+.ship-card-date { color: #64748b; font-size: 12px; font-variant-numeric: tabular-nums; }
+.ship-card-total { display: grid; text-align: right; gap: 2px; flex-shrink: 0; }
+.ship-card-total small { color: #64748b; font-size: 10px; text-transform: uppercase; }
+.ship-card-total strong { font-size: 17px; }
+.ship-card-customer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.ship-card-person { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.ship-card-avatar { display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 50%; border: 1px solid #e2e8f0; background: #f1f5f9; color: #334155; font-size: 11px; font-weight: 700; }
+.ship-order-name { font-size: 14px; font-weight: 600; color: #1e293b; overflow-wrap: anywhere; }
+.ship-card-address { color: #64748b; font-size: 12px; padding: 4px 8px; border: 1px dashed #cbd5e1; border-radius: 8px; background: #f8fafc; overflow-wrap: anywhere; }
+.ship-card-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-top: 1px solid #f1f5f9; border-radius: 0 0 13px 13px; background: #f8fafc; }
+.ship-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; min-width: 0; }
+.ship-card-meta .ship-mini-pill { white-space: normal; padding: 0; color: #475569; font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.ship-card-tracking { font-size: 12px; color: #64748b; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .ship-order-card { transition: none; } }
 .ship-price { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ship-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .ship-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
