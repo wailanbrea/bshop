@@ -271,6 +271,45 @@ class BasketBoardTest extends TestCase
         $this->assertDatabaseHas('shipments', ['id' => $quote->id, 'order_id' => $id]);
     }
 
+    public function test_print_status_and_dispatch_evidence_are_independent(): void
+    {
+        $id = $this->basket();
+        $this->edit($id, 0, '1')->assertOk();
+        $this->postJson($this->root()."/sales/orders/$id/payment", [
+            'version' => 1, 'request_key' => (string) Str::uuid(), 'amount' => '25', 'payment_method' => 'cash',
+        ])->assertOk();
+        $shipment = Shipment::create([
+            'store_id' => $this->store, 'order_id' => $id, 'mode' => 'production',
+            'status' => 'purchased', 'purchased_at' => now(), 'tracking_status' => 'unknown',
+            'label_url' => 'https://example.test/label.pdf',
+        ]);
+        $root = $this->root().'/shipping';
+        DB::table('orders')->where('id', $id)->update(['shipped_at' => now()]);
+        $this->getJson("$root/pending-orders?filter=with_label")->assertOk()
+            ->assertJsonPath('data.0.dispatch_source', 'unverified')
+            ->assertJsonPath('data.0.shipping_stage', 'with_label');
+        $this->getJson("$root/pending-orders?filter=shipped")->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson("$root/shipments?status=purchased&print_status=unprinted")->assertOk()->assertJsonCount(1, 'data');
+        Http::fake(['https://example.test/label.pdf' => Http::response('%PDF-fixture', 200, ['Content-Type' => 'application/pdf'])]);
+        $this->postJson("$root/batch-labels", ['shipment_ids' => [$shipment->id]])->assertOk()
+            ->assertJsonPath('data.labels.0.id', $shipment->id);
+        $this->assertNull($shipment->fresh()->printed_at);
+        $this->postJson("$root/shipments/{$shipment->id}/mark-printed")->assertOk();
+        $this->getJson("$root/shipments?status=purchased&print_status=printed")->assertOk()->assertJsonCount(1, 'data');
+        $this->getJson("$root/shipments?status=purchased&dispatch_status=shipped")->assertOk()->assertJsonCount(0, 'data');
+        DB::table('audit_logs')->insert([
+            'event' => 'basket.dispatched', 'entity_type' => 'orders', 'entity_id' => $id, 'occurred_at' => now(),
+        ]);
+        $this->getJson("$root/pending-orders?filter=shipped")->assertOk()
+            ->assertJsonPath('data.0.dispatch_source', 'manual');
+        $this->getJson("$root/shipments?status=purchased&dispatch_status=shipped")->assertOk()->assertJsonCount(1, 'data');
+        $shipment->update(['tracking_status' => 'in_transit']);
+        $this->getJson("$root/pending-orders?filter=shipped")->assertOk()
+            ->assertJsonPath('data.0.dispatch_source', 'carrier');
+        $this->getJson("$root/pending-orders?filter=with_label")->assertOk()->assertJsonCount(1, 'data');
+        $this->getJson("$root/shipments?status=purchased&dispatch_status=shipped")->assertOk()->assertJsonCount(1, 'data');
+    }
+
     public function test_shipping_orders_report_payment_and_invoice_separately_from_the_label(): void
     {
         $id = $this->basket();

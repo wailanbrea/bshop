@@ -206,18 +206,14 @@ class ShippingController extends Controller
         $manualDispatch = fn ($sub) => $sub->selectRaw('1')->from('audit_logs')
             ->where('entity_type', 'orders')->where('event', 'basket.dispatched')
             ->whereRaw('audit_logs.entity_id = CAST(orders.id AS CHAR)');
-        $labelHistory = fn ($sub) => $sub->selectRaw('1')->from('shipments')->whereColumn('shipments.order_id', 'orders.id')
-            ->where('shipments.mode', 'production')->whereNotNull('shipments.purchased_at');
         $dispatched = fn ($query) => $query->whereExists($hasCarrierScan)->orWhere(
-            fn ($manual) => $manual->whereNotNull('shipped_at')->where(
-                fn ($known) => $known->whereExists($manualDispatch)->orWhereNotExists($labelHistory)
-            )
+            fn ($manual) => $manual->whereNotNull('shipped_at')->whereExists($manualDispatch)
         );
         $applyFilter = function ($query, string $mode) use ($hasLabel, $dispatched) {
             if ($mode === 'without_label') {
-                $query->whereNot($dispatched)->whereNotExists($hasLabel);
+                $query->whereNotExists($hasLabel);
             } elseif ($mode === 'with_label') {
-                $query->whereExists($hasLabel)->whereNot($dispatched);
+                $query->whereExists($hasLabel);
             } elseif ($mode === 'shipped') {
                 $query->where($dispatched);
             }
@@ -236,6 +232,8 @@ class ShippingController extends Controller
 
         $query->select('orders.*')
             ->selectSub(DB::query()->selectRaw('1')->where($dispatched), 'is_dispatched')
+            ->selectSub(DB::query()->selectRaw('1')->whereExists($hasCarrierScan), 'has_carrier_scan')
+            ->selectSub(DB::query()->selectRaw('1')->whereExists($manualDispatch), 'has_manual_dispatch')
             ->selectSub(DB::table('invoice_orders')->select('invoice_id')->whereColumn('order_id', 'orders.id'), 'invoice_id');
         $balances = OrderSettlement::withPaymentAmounts($query->toBase());
         $ranked = DB::query()->fromSub($balances, 'balances')->select('balances.*')
@@ -286,6 +284,7 @@ class ShippingController extends Controller
                 'paid_total' => $order->paid_total,
                 'pending_total' => bccomp($pending, '0', 4) > 0 ? $pending : '0.0000',
                 'shipping_stage' => $shippingStage,
+                'dispatch_source' => $order->has_carrier_scan ? 'carrier' : ($order->is_dispatched && $order->has_manual_dispatch ? 'manual' : ($order->shipped_at ? 'unverified' : null)),
                 'grand_total' => (string) $order->grand_total,
                 'shipping_total' => (string) $order->shipping_total,
                 'currency' => $order->currency,
@@ -306,6 +305,7 @@ class ShippingController extends Controller
                     'label_format' => $latest->label_format,
                     'to_address' => $latest->to_address,
                     'purchased_at' => $latest->purchased_at?->toIso8601String(),
+                    'printed_at' => $latest->printed_at?->toIso8601String(),
                 ] : null,
                 'customer' => $customer ? [
                     'id' => $customer->id,
@@ -359,6 +359,7 @@ class ShippingController extends Controller
         $trackingStatus = trim((string) $request->query('tracking_status', ''));
         $carrier = trim((string) $request->query('carrier', ''));
         $printStatus = trim((string) $request->query('print_status', ''));
+        $dispatchStatus = trim((string) $request->query('dispatch_status', ''));
         $q = trim((string) $request->query('q', ''));
 
         $query = Shipment::with([
@@ -366,6 +367,12 @@ class ShippingController extends Controller
             'order:id,basket_number,grand_total,currency,created_at',
             'events' => fn ($q) => $q->limit(25),
         ])
+            ->select('shipments.*')
+            ->selectSub(DB::table('orders')->selectRaw('1')
+                ->whereColumn('orders.id', 'shipments.order_id')->whereNotNull('orders.shipped_at')
+                ->whereExists(fn ($audit) => $audit->selectRaw('1')->from('audit_logs')
+                    ->where('entity_type', 'orders')->where('event', 'basket.dispatched')
+                    ->whereRaw('audit_logs.entity_id = CAST(orders.id AS CHAR)')), 'manual_dispatch')
             ->where('store_id', $storeId)
             ->whereDoesntHave('order', fn ($order) => $order->where('status', 'cancelled'));
 
@@ -393,6 +400,18 @@ class ShippingController extends Controller
         }
         if ($printStatus === 'all') {
             $query->orderByRaw('CASE WHEN printed_at IS NULL THEN 0 ELSE 1 END');
+        }
+        if ($dispatchStatus === 'shipped') {
+            $query->where(function ($q) {
+                $q->whereIn('tracking_status', Shipment::DISPATCHED_TRACKING_STATUSES)
+                    ->orWhereHas('order', function ($order) {
+                        $order->whereNotNull('shipped_at')->whereExists(function ($audit) {
+                            $audit->selectRaw('1')->from('audit_logs')
+                                ->where('entity_type', 'orders')->where('event', 'basket.dispatched')
+                                ->whereRaw('audit_logs.entity_id = CAST(orders.id AS CHAR)');
+                        });
+                    });
+            });
         }
         $query->orderByRaw(in_array($printStatus, ['printed', 'all'], true)
             ? 'COALESCE(printed_at, purchased_at, created_at) DESC'

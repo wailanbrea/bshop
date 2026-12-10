@@ -56,6 +56,7 @@ type PendingOrder = {
     paid_total: string;
     pending_total: string;
     shipping_stage?: 'without_label' | 'with_label' | 'shipped';
+    dispatch_source?: 'carrier' | 'manual' | 'unverified' | null;
     grand_total: string;
     shipping_total: string;
     currency: string;
@@ -76,6 +77,7 @@ type PendingOrder = {
         label_format: string;
         to_address?: ShippingAddressForm | null;
         purchased_at: string | null;
+        printed_at?: string | null;
     } | null;
     customer: {
         id: number;
@@ -127,6 +129,7 @@ type ShipmentRecord = {
     to_address: ShippingAddressForm | null;
     purchased_at: string | null;
     printed_at?: string | null;
+    manual_dispatch?: number | null;
     print_count?: number;
     created_at: string | null;
     customer?: { id: number; full_name: string; phone: string | null } | null;
@@ -252,10 +255,12 @@ const printingBatch = ref(false);
 const batchPdfUrl = ref<string | null>(null);
 const batchPdfBlob = ref<Blob | null>(null);
 const batchPdfCount = ref(0);
+const batchPrintableIds = ref<number[]>([]);
+const confirmingBatch = ref(false);
 const batchPdfFilename = ref('etiquetas-4x6.pdf');
 const historyDetail = ref<HTMLElement | null>(null);
 const historyStatus = ref('purchased');
-const historyPrintStatus = ref<'unprinted' | 'printed' | 'all'>('unprinted');
+const historyPrintStatus = ref<'unprinted' | 'printed' | 'shipped' | 'all'>('unprinted');
 const historyMode = ref('');
 const historyTracking = ref('');
 const historyCarrier = ref('');
@@ -265,6 +270,11 @@ const historyLastPage = ref(1);
 
 function isShipmentPrinted(shipment: ShipmentRecord): boolean {
     return Boolean(shipment.printed_at);
+}
+
+function dispatchLabel(shipment: ShipmentRecord): string {
+    if (['in_transit', 'out_for_delivery', 'delivered', 'available_for_pickup', 'return_to_sender'].includes(shipment.tracking_status || '')) return 'confirmado por transportista';
+    return shipment.manual_dispatch ? 'confirmado manualmente' : 'sin confirmación';
 }
 
 const selectedHistoryShipment = computed(() => shipments.value.find(shipment => shipment.id === selectedHistoryId.value));
@@ -300,6 +310,7 @@ function clearBatchPdf() {
         batchPdfUrl.value = null;
         batchPdfBlob.value = null;
         batchPdfCount.value = 0;
+        batchPrintableIds.value = [];
     }
 }
 
@@ -376,6 +387,7 @@ async function printLabelIds(shipmentIds: number[], allowReprint = false) {
         const { PDFDocument } = await import('pdf-lib');
         const mergedDoc = await PDFDocument.create();
         let addedCount = 0;
+        const includedIds: number[] = [];
         const failedRefs: string[] = [];
 
         for (const lbl of labels) {
@@ -392,6 +404,7 @@ async function printLabelIds(shipmentIds: number[], allowReprint = false) {
                         mergedDoc.addPage(page);
                     }
                     addedCount++;
+                    includedIds.push(lbl.id);
                 } else if (lbl.content_type === 'image/png' || lbl.content_type === 'image/jpeg') {
                     const img = lbl.content_type === 'image/png'
                         ? await mergedDoc.embedPng(bytes)
@@ -409,6 +422,7 @@ async function printLabelIds(shipmentIds: number[], allowReprint = false) {
                         height: drawH,
                     });
                     addedCount++;
+                    includedIds.push(lbl.id);
                 } else {
                     failedRefs.push(lbl.order_number ? `#${lbl.order_number}` : `Etiqueta #${lbl.id}`);
                 }
@@ -429,6 +443,7 @@ async function printLabelIds(shipmentIds: number[], allowReprint = false) {
         batchPdfBlob.value = blob;
         batchPdfUrl.value = objectUrl;
         batchPdfCount.value = addedCount;
+        batchPrintableIds.value = includedIds;
         batchPdfFilename.value = `etiquetas-4x6-${stamp}.pdf`;
 
         selectedLabelIds.value = [];
@@ -451,8 +466,28 @@ async function printLabelIds(shipmentIds: number[], allowReprint = false) {
 }
 
 async function printSelectedLabels() {
-    const allowReprint = historyPrintStatus.value === 'all' || hasSelectedPrinted.value;
+    const allowReprint = historyPrintStatus.value !== 'unprinted' || hasSelectedPrinted.value;
     await printLabelIds(selectedLabelIds.value, allowReprint);
+}
+
+async function confirmBatchPrinted() {
+    if (!root.value || !batchPrintableIds.value.length || confirmingBatch.value) return;
+    confirmingBatch.value = true;
+    const failed: number[] = [];
+    let confirmed = 0;
+    for (const id of batchPrintableIds.value) {
+        try {
+            await api.post(`${root.value}/shipments/${id}/mark-printed`);
+            confirmed++;
+        } catch {
+            failed.push(id);
+        }
+    }
+    batchPrintableIds.value = failed;
+    notice.value = `${confirmed} etiqueta(s) confirmada(s) como impresas. Esto no confirma el despacho.`;
+    error.value = failed.length ? `No se pudieron confirmar ${failed.length} etiqueta(s). Puedes volver a intentar.` : '';
+    await loadHistory(1);
+    confirmingBatch.value = false;
 }
 
 async function reprintShipment(shipment: ShipmentRecord) {
@@ -845,7 +880,8 @@ async function loadHistory(targetPage = 1) {
         const res = await api.get(`${root.value}/shipments`, {
             params: {
                 status: historyStatus.value || undefined,
-                print_status: historyPrintStatus.value,
+                print_status: historyPrintStatus.value === 'shipped' ? 'all' : historyPrintStatus.value,
+                dispatch_status: historyPrintStatus.value === 'shipped' ? 'shipped' : undefined,
                 mode: historyMode.value || undefined,
                 tracking_status: historyTracking.value || undefined,
                 carrier: historyCarrier.value || undefined,
@@ -1224,6 +1260,7 @@ onUnmounted(() => {
                 <div class="ship-search-row">
                     <input v-model="orderSearch" type="search" placeholder="Buscar pedido o clienta…" @input="loadPendingOrders" />
                 </div>
+                <p class="muted">Filtros de etiqueta y despacho (pueden coincidir).</p>
                 <div class="ship-order-filters ship-pill-scroll" role="group" aria-label="Filtrar pedidos por estado de envío">
                     <button type="button" class="ship-filter-pill is-without-label" :class="{ active: orderFilter === 'without_label' }" @click="orderFilter = 'without_label'">
                         Sin etiqueta ({{ orderCounts.without_label }})
@@ -1270,9 +1307,10 @@ onUnmounted(() => {
                         <small v-if="!order.paid && order.pending_total != null" class="muted">Saldo pendiente: {{ amount(order.pending_total, order.currency) }}</small>
                         <small class="muted">{{ order.customer?.shipping_address?.street1 || 'Sin dirección guardada' }}</small>
                         <div class="ship-order-badges">
-                            <span class="ship-mini-pill" :class="order.shipping_stage === 'shipped' ? 'is-prod' : order.shipping_stage === 'with_label' ? 'is-with-label' : 'is-without-label'">
-                                {{ order.shipping_stage === 'shipped' ? (trackingLabels[order.latest_shipment?.tracking_status || ''] || 'Enviado') : order.shipping_stage === 'with_label' ? 'Con etiqueta' : 'Sin etiqueta' }}
-                            </span>
+                            <span class="ship-mini-pill">Etiqueta: {{ order.latest_shipment ? 'creada' : 'sin crear' }}</span>
+                            <span v-if="order.latest_shipment" class="ship-mini-pill">Impresión: {{ order.latest_shipment.printed_at ? 'confirmada' : 'pendiente' }}</span>
+                            <span class="ship-mini-pill">Despacho: {{ order.dispatch_source === 'carrier' ? 'confirmado por transportista' : order.dispatch_source === 'manual' ? 'confirmado manualmente' : order.dispatch_source === 'unverified' ? 'por verificar' : 'pendiente' }}</span>
+                            <span v-if="order.latest_shipment" class="ship-mini-pill">Rastreo: {{ trackingLabels[order.latest_shipment.tracking_status || ''] || 'información pendiente' }}</span>
                             <small v-if="order.latest_shipment?.tracking_code" class="muted">{{ order.latest_shipment.carrier }} · {{ order.latest_shipment.tracking_code }}</small>
                         </div>
                     </button>
@@ -1506,6 +1544,15 @@ onUnmounted(() => {
                     <button
                         type="button"
                         class="ship-filter-pill"
+                        :class="{ active: historyPrintStatus === 'shipped' }"
+                        :aria-pressed="historyPrintStatus === 'shipped'"
+                        @click="historyPrintStatus = 'shipped'"
+                    >
+                        Enviados
+                    </button>
+                    <button
+                        type="button"
+                        class="ship-filter-pill"
                         :class="{ active: historyPrintStatus === 'all' }"
                         :aria-pressed="historyPrintStatus === 'all'"
                         @click="historyPrintStatus = 'all'"
@@ -1563,6 +1610,9 @@ onUnmounted(() => {
                     <button type="button" class="button secondary" @click="downloadBatchPdf">
                         Descargar PDF
                     </button>
+                    <button v-if="batchPrintableIds.length" type="button" class="button secondary" :disabled="confirmingBatch" @click="confirmBatchPrinted">
+                        {{ confirmingBatch ? 'Confirmando…' : `Confirmar impresión de ${batchPrintableIds.length} etiqueta(s)` }}
+                    </button>
                     <button type="button" class="button secondary" @click="clearBatchPdf">Cerrar</button>
                 </div>
             </div>
@@ -1614,6 +1664,9 @@ onUnmounted(() => {
                         <strong class="basket-number">{{ shipmentReference(shipment) }}</strong>
                         <small v-if="shipment.purchased_at">Etiqueta creada: <time :datetime="shipment.purchased_at">{{ formatDateTime(shipment.purchased_at) }}</time></small>
                         <small v-if="shipment.printed_at">Impresa: <time :datetime="shipment.printed_at">{{ formatDateTime(shipment.printed_at) }}</time></small>
+                        <small>Impresión: {{ isShipmentPrinted(shipment) ? 'confirmada' : 'pendiente' }}</small>
+                        <small>Despacho: {{ dispatchLabel(shipment) }}</small>
+                        <small>Rastreo: {{ trackingLabels[shipment.tracking_status || ''] || 'información pendiente' }}</small>
                         <small v-if="shipment.order?.created_at" class="muted">
                             Pedido creado: <time :datetime="shipment.order.created_at">{{ formatDateTime(shipment.order.created_at) }}</time>
                         </small>
