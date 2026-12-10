@@ -253,6 +253,49 @@ test('shipping label candidates show payment separately from the label', async (
     await expect(paid).toHaveCount(0);
 });
 
+test('shipping cards and selected details keep print and dispatch states consistent', async ({page, board: _state}) => {
+    await page.route('**/shipping/settings', route => route.fulfill({json: {data: {
+        mode: 'production', active_key_configured: true, label_format: 'PDF', label_size: '4x6', package_presets: [],
+    }}}));
+    await page.route('**/shipping/shipments**', route => route.fulfill({json: {data: [], meta: {current_page: 1, last_page: 1}}}));
+    const shipment = (id: number, printed: boolean) => ({
+        id, mode: 'production', status: 'purchased', carrier: 'QA', service: 'Ground',
+        tracking_code: `QA-${id}`, tracking_status: 'unknown', label_url: 'https://example.test/label.pdf',
+        label_format: 'PDF', purchased_at: '2026-12-01T10:00:00Z', printed_at: printed ? '2026-12-02T10:00:00Z' : null,
+    });
+    const base = {order_kind: 'reservation', paid: true, paid_total: '25', pending_total: '0', grand_total: '25', currency: 'USD', customer: {id: 1, full_name: 'Cliente QA', shipping_address: {}}};
+    const orders = [
+        {...base, id: 1, number: '1', shipping_stage: 'without_label', dispatch_source: null, latest_shipment: null},
+        {...base, id: 2, number: '2', shipping_stage: 'with_label', dispatch_source: null, latest_shipment: shipment(2, false)},
+        {...base, id: 3, number: '3', shipping_stage: 'shipped', dispatch_source: 'manual', latest_shipment: shipment(3, true)},
+    ];
+    await page.route('**/shipping/pending-orders**', route => {
+        const filter = new URL(route.request().url()).searchParams.get('filter');
+        const data = orders.filter(order => filter === 'all' || (filter === 'without_label' && !order.latest_shipment) || (filter === 'with_label' && !!order.latest_shipment) || (filter === 'shipped' && order.shipping_stage === 'shipped'));
+        return route.fulfill({json: {data, counts: {without_label: 1, with_label: 2, shipped: 1, all: 3}}});
+    });
+    await page.goto('/app/envios');
+    const detail = page.getByLabel('Estado del pedido seleccionado');
+    await page.getByRole('button', {name: /#1.*Cliente QA/}).click();
+    await expect(detail).toContainText('Etiqueta: sin crear');
+    await expect(detail).toContainText('Despacho: pendiente');
+    if (await page.getByRole('button', {name: '← Pedidos'}).isVisible()) await page.getByRole('button', {name: '← Pedidos'}).click();
+    await page.getByRole('button', {name: /Con etiqueta/}).first().click();
+    await page.getByRole('button', {name: /#2.*Cliente QA/}).click();
+    await expect(detail).toContainText('Impresión: pendiente');
+    await expect(page.getByRole('button', {name: 'Confirmar que ya imprimí'})).toBeVisible();
+    if (await page.getByRole('button', {name: '← Pedidos'}).isVisible()) await page.getByRole('button', {name: '← Pedidos'}).click();
+    await page.getByRole('button', {name: /Enviados/}).first().click();
+    await page.getByRole('button', {name: /#3.*Cliente QA/}).click();
+    await expect(detail).toContainText('Impresión: confirmada');
+    await expect(detail).toContainText('Despacho: confirmado manualmente');
+    await expect(page.getByRole('button', {name: 'Confirmar que ya imprimí'})).toHaveCount(0);
+    await expect(page.getByRole('link', {name: 'Reimprimir / Descargar etiqueta 4×6'})).toBeVisible();
+    if (await page.getByRole('button', {name: '← Pedidos'}).isVisible()) await page.getByRole('button', {name: '← Pedidos'}).click();
+    await page.getByRole('button', {name: /Todos \(/}).first().click();
+    for (const number of ['1', '2', '3']) await expect(page.getByRole('button', {name: new RegExp(`#${number}.*Cliente QA`)})).toBeVisible();
+});
+
 test('shipping history uses order cards to open one tracking timeline', async ({page, board: _state}) => {
     await page.addInitScript(() => {
         window.open = (url) => {

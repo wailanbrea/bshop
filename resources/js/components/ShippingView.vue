@@ -244,6 +244,7 @@ const quotedShipment = ref<ShipmentRecord | null>(null);
 const selectedExistingLabel = computed(() => purchasedShipment.value?.order_id === selectedOrderId.value && purchasedShipment.value?.mode === 'production'
     ? purchasedShipment.value
     : pendingOrders.value.find(order => order.id === selectedOrderId.value)?.latest_shipment);
+const selectedOrder = computed(() => pendingOrders.value.find(order => order.id === selectedOrderId.value));
 const quotedRates = ref<RateOption[]>([]);
 const purchasedShipment = ref<ShipmentRecord | null>(null);
 
@@ -486,7 +487,7 @@ async function confirmBatchPrinted() {
     batchPrintableIds.value = failed;
     notice.value = `${confirmed} etiqueta(s) confirmada(s) como impresas. Esto no confirma el despacho.`;
     error.value = failed.length ? `No se pudieron confirmar ${failed.length} etiqueta(s). Puedes volver a intentar.` : '';
-    await loadHistory(1);
+    await Promise.all([loadHistory(1), loadPendingOrders()]);
     confirmingBatch.value = false;
 }
 
@@ -500,6 +501,8 @@ async function markShipmentPrinted(shipment: ShipmentRecord) {
         const res = await api.post(`${root.value}/shipments/${shipment.id}/mark-printed`);
         shipment.printed_at = res.data?.data?.printed_at || new Date().toISOString();
         shipment.print_count = res.data?.data?.print_count ?? ((shipment.print_count || 0) + 1);
+        const order = pendingOrders.value.find(item => item.latest_shipment?.id === shipment.id);
+        if (order?.latest_shipment) order.latest_shipment.printed_at = shipment.printed_at;
         selectedLabelIds.value = selectedLabelIds.value.filter(id => id !== shipment.id);
         notice.value = 'Etiqueta marcada como impresa. Esto no confirma el despacho.';
         await loadHistory(1);
@@ -757,6 +760,7 @@ function selectPendingOrder(order: PendingOrder) {
             refund_status: null,
             to_address: order.latest_shipment.to_address ?? order.customer?.shipping_address ?? null,
             purchased_at: order.latest_shipment.purchased_at,
+            printed_at: order.latest_shipment.printed_at,
             created_at: order.latest_shipment.purchased_at,
             customer: order.customer ? { id: order.customer.id, full_name: order.customer.full_name, phone: order.customer.phone } : null,
         }
@@ -1326,6 +1330,11 @@ onUnmounted(() => {
                 <div v-if="!settings?.active_key_configured" class="notice">
                     Todavía no has guardado tu <strong>API Key de EasyPost</strong>. Ve a <strong>⚙️ Config</strong>, pega tu API Key y pulsa Guardar.
                 </div>
+                <div v-if="selectedOrder" class="ship-purchased-box" aria-label="Estado del pedido seleccionado">
+                    <strong>Pedido #{{ selectedOrder.number }}</strong>
+                    <p>Etiqueta: {{ selectedOrder.latest_shipment ? 'creada' : 'sin crear' }} · Impresión: {{ selectedOrder.latest_shipment ? (selectedOrder.latest_shipment.printed_at ? 'confirmada' : 'pendiente') : 'sin etiqueta' }}</p>
+                    <p>Despacho: {{ selectedOrder.dispatch_source === 'carrier' ? 'confirmado por transportista' : selectedOrder.dispatch_source === 'manual' ? 'confirmado manualmente' : selectedOrder.dispatch_source === 'unverified' ? 'por verificar' : 'pendiente' }}<template v-if="selectedOrder.latest_shipment"> · Rastreo: {{ trackingLabels[selectedOrder.latest_shipment.tracking_status || ''] || 'información pendiente' }}</template></p>
+                </div>
 
                 <!-- Purchased label result -->
                 <article v-if="purchasedShipment" class="ship-purchased-box">
@@ -1338,7 +1347,7 @@ onUnmounted(() => {
                     <p>Tracking: <strong>{{ purchasedShipment.tracking_code }}</strong> · Costo: <strong class="ship-price">{{ amount(purchasedShipment.rate_amount || '0', purchasedShipment.currency) }}</strong></p>
                     <div class="ship-actions-row">
                         <a v-if="purchasedShipment.label_url" :href="purchasedShipment.label_url" target="_blank" rel="noopener noreferrer" class="button primary">
-                        Imprimir / Descargar etiqueta 4×6
+                            {{ purchasedShipment.printed_at ? 'Reimprimir / Descargar etiqueta 4×6' : 'Imprimir / Descargar etiqueta 4×6' }}
                         </a>
                         <button v-if="purchasedShipment.label_url && !purchasedShipment.printed_at" type="button" class="button secondary" @click="markShipmentPrinted(purchasedShipment)">Confirmar que ya imprimí</button>
                         <a v-if="purchasedShipment.tracker_public_url" :href="purchasedShipment.tracker_public_url" target="_blank" rel="noopener noreferrer" class="button secondary">
