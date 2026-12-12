@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Business\StoreContext;
+use App\Domain\Catalog\ProductSearch;
 use App\Http\Controllers\Controller;
 use App\Models\BusinessProfile;
 use Illuminate\Http\JsonResponse;
@@ -22,8 +23,15 @@ final class ProductBuyersController extends Controller
 
         if ($q !== '') {
             $escaped = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q).'%';
-            $query->where(function ($sub) use ($escaped) {
-                $sub->whereRaw("p.name LIKE ? ESCAPE '!'", [$escaped])
+            $id = ProductSearch::shortCodeId($q);
+            if ($id) {
+                $query->orderByRaw('CASE WHEN p.id = ? THEN 0 ELSE 1 END', [$id]);
+            }
+            $query->where(function ($sub) use ($escaped, $id) {
+                if ($id) {
+                    $sub->where('p.id', $id);
+                }
+                $sub->orWhereRaw("p.name LIKE ? ESCAPE '!'", [$escaped])
                     ->orWhereExists(function ($v) use ($escaped) {
                         $v->select(DB::raw(1))
                             ->from('product_variants as pv')

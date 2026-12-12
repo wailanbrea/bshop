@@ -6,6 +6,7 @@ use App\Domain\Business\IdempotentAction;
 use App\Domain\Business\StoreAuthorizationService;
 use App\Domain\Business\StoreContext;
 use App\Domain\Catalog\ClothingVariants;
+use App\Domain\Catalog\ProductSearch;
 use App\Domain\Catalog\ProductService;
 use App\Domain\Inventory\InventoryService;
 use App\Http\Controllers\Controller;
@@ -131,11 +132,7 @@ class CatalogController extends Controller
                 $query->where($field, $data[$field]);
             }
         }
-        if (! empty($data['q'])) {
-            $search = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], trim($data['q']));
-            $query->where(fn ($q) => $q->whereRaw("name LIKE ? ESCAPE '!'", ['%'.$search.'%'])
-                ->orWhereHas('variants', fn ($v) => $v->where(fn ($codes) => $codes->whereRaw("sku LIKE ? ESCAPE '!'", ['%'.$search.'%'])->orWhereRaw("barcode LIKE ? ESCAPE '!'", ['%'.$search.'%']))));
-        }
+        ProductSearch::apply($query, $data['q'] ?? null);
 
         $paginated = $query->orderByDesc('id')->paginate($data['per_page'] ?? 24)->withQueryString();
         $stockStoreId = $requestedStoreId ?? (count($accessibleIds) === 1 ? $accessibleIds[0] : null);

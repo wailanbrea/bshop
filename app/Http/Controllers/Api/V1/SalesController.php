@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Business\StoreContext;
+use App\Domain\Catalog\ProductSearch;
 use App\Domain\Media\VariantPhoto;
 use App\Domain\Sales\InvoiceDocument;
 use App\Domain\Sales\OrderInvoice;
@@ -78,10 +79,7 @@ class SalesController extends Controller
                         ->where('stock_balances.warehouse_id', $warehouse->id)
                         ->whereRaw('(stock_balances.on_hand - stock_balances.reserved) > 0'))));
         }
-        if (! empty($data['q'])) {
-            $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], trim($data['q'])).'%';
-            $query->where(fn ($q) => $q->whereRaw("name LIKE ? ESCAPE '!'", [$pattern])->orWhereHas('category', fn ($c) => $c->whereRaw("name LIKE ? ESCAPE '!'", [$pattern]))->orWhereHas('brand', fn ($b) => $b->whereRaw("name LIKE ? ESCAPE '!'", [$pattern]))->orWhereHas('variants', fn ($v) => $v->where('is_active', true)->where(fn ($codes) => $codes->whereRaw("sku LIKE ? ESCAPE '!'", [$pattern])->orWhereRaw("barcode LIKE ? ESCAPE '!'", [$pattern]))));
-        }
+        ProductSearch::apply($query, $data['q'] ?? null, sales: true);
         $sort = $data['sort'] ?? 'newest';
         $page = match ($sort) {
             'name' => $query->orderBy('name')->paginate(24),

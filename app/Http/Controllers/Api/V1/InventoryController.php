@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Business\StoreAuthorizationService;
 use App\Domain\Business\StoreContext;
+use App\Domain\Catalog\ProductSearch;
 use App\Domain\Inventory\FifoCostService;
 use App\Domain\Inventory\InventoryReconciliation;
 use App\Domain\Inventory\InventoryService;
@@ -43,10 +44,7 @@ class InventoryController extends Controller
             ->leftJoin('stock_balances as stock', fn ($join) => $join->on('stock.variant_id', '=', 'product_variants.id')->where('stock.warehouse_id', $warehouse->id))
             ->where(fn ($q) => $q->whereHas('product', fn ($p) => $p->where('store_id', $context->store()->id)->where('status', 'active')->where('product_type', 'physical')->where('track_stock', true))->orWhereNotNull('stock.variant_id'))
             ->select('product_variants.*', 'stock.on_hand', 'stock.reserved', 'stock.version as stock_version');
-        if (! empty($data['q'])) {
-            $search = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], trim($data['q'])).'%';
-            $query->where(fn ($q) => $q->whereRaw("product_variants.sku LIKE ? ESCAPE '!'", [$search])->orWhereRaw("product_variants.barcode LIKE ? ESCAPE '!'", [$search])->orWhereHas('product', fn ($p) => $p->withTrashed()->whereRaw("name LIKE ? ESCAPE '!'", [$search]))->orWhereHas('attributeValues', fn ($v) => $v->whereRaw("value LIKE ? ESCAPE '!'", [$search])->orWhereHas('attribute', fn ($a) => $a->whereRaw("name LIKE ? ESCAPE '!'", [$search]))));
-        }
+        ProductSearch::apply($query, $data['q'] ?? null);
         if (($data['filter'] ?? '') === 'available') {
             $query->whereRaw('COALESCE(stock.on_hand, 0) > COALESCE(stock.reserved, 0)');
         }
@@ -156,10 +154,7 @@ class InventoryController extends Controller
             ->leftJoin('stock_balances as stock', fn ($join) => $join->on('stock.variant_id', '=', 'product_variants.id')->where('stock.warehouse_id', $warehouse->id))
             ->where(fn ($q) => $q->whereHas('product', fn ($p) => $p->where('store_id', $context->store()->id)->where('status', 'active')->where('product_type', 'physical')->where('track_stock', true))->orWhereNotNull('stock.variant_id'))
             ->select('product_variants.*', 'stock.on_hand', 'stock.reserved');
-        if (! empty($data['q'])) {
-            $search = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], trim($data['q'])).'%';
-            $query->where(fn ($q) => $q->whereRaw("product_variants.sku LIKE ? ESCAPE '!'", [$search])->orWhereRaw("product_variants.barcode LIKE ? ESCAPE '!'", [$search])->orWhereHas('product', fn ($p) => $p->withTrashed()->whereRaw("name LIKE ? ESCAPE '!'", [$search]))->orWhereHas('attributeValues', fn ($v) => $v->whereRaw("value LIKE ? ESCAPE '!'", [$search])->orWhereHas('attribute', fn ($a) => $a->whereRaw("name LIKE ? ESCAPE '!'", [$search]))));
-        }
+        ProductSearch::apply($query, $data['q'] ?? null);
         if (($data['filter'] ?? '') === 'available') {
             $query->whereRaw('COALESCE(stock.on_hand, 0) > COALESCE(stock.reserved, 0)');
         }

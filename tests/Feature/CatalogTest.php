@@ -328,6 +328,27 @@ class CatalogTest extends TestCase
         $this->assertSame('physical', Product::findOrFail($id)->product_type);
     }
 
+    public function test_short_product_code_in_catalog_sales_and_stock(): void
+    {
+        $id = $this->create('ZULU');
+        $other = $this->create("AAA-$id");
+        $root = '/api/v1/business/stores/'.Store::firstOrFail()->id;
+        $warehouse = Warehouse::firstOrFail()->id;
+        foreach ([
+            '/api/v1/business/products?q=' => 'id',
+            "$root/products/buyers/search?q=" => 'id',
+            "$root/sales/catalog?warehouse_id=$warehouse&q=" => 'id',
+            "$root/warehouses/$warehouse/stock?q=" => 'product_id',
+        ] as $url => $field) {
+            foreach (["K-$id", "k$id", "%23$id"] as $code) {
+                $this->getJson($url.$code)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath("data.0.$field", $id);
+            }
+            $this->getJson($url.$id)->assertOk()->assertJsonPath("data.0.$field", $id)->assertJsonPath("data.1.$field", $other);
+            $this->getJson($url.'AAA')->assertOk()->assertJsonPath("data.0.$field", $other);
+            $this->getJson($url.'Camiseta')->assertOk()->assertJsonCount(2, 'data');
+        }
+    }
+
     public function test_search_pagination_and_sql_wildcards_are_literal(): void
     {
         $this->create('MATCH_001');
