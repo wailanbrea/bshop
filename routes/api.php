@@ -44,6 +44,10 @@ use App\Http\Controllers\Api\V1\WorkspaceController;
 use App\Http\Middleware\ProtectPublicOrder;
 use Illuminate\Support\Facades\Route;
 
+// The iPhone uses an ingest-only X-Zelle-Key, never a browser session.
+Route::post('integrations/zelle/events', [\App\Http\Controllers\Api\V1\ZellePilotController::class, 'receive'])
+    ->withoutMiddleware('web')->middleware('throttle:30,1');
+
 // Loaded under the web middleware group: session + CSRF on every same-origin mutation.
 Route::prefix('order-requests/{token}')->where(['token' => '[a-f0-9]{64}'])->middleware([ProtectPublicOrder::class, 'throttle:public-order-requests'])->group(function () {
     Route::get('/', [OrderRequestLinkController::class, 'info']);
@@ -117,6 +121,12 @@ Route::middleware(['auth:sanctum', 'active', 'auth.session'])->group(function ()
             Route::delete('invoice-settings/logo', [InvoiceSettingsController::class, 'destroyLogo'])->middleware('can:business.manage');
             Route::get('invoice-settings/preview', [InvoiceSettingsController::class, 'preview'])->middleware('can:business.manage');
             Route::get('payment-methods', [PaymentMethodSettingsController::class, 'index']);
+            Route::prefix('zelle-pilot')->middleware('can:business.manage')
+                ->controller(\App\Http\Controllers\Api\V1\ZellePilotController::class)->group(function () {
+                    Route::get('/', 'index');
+                    Route::post('devices', 'issue')->middleware('throttle:10,1');
+                    Route::delete('devices/{device}', 'revoke')->whereNumber('device');
+                });
             Route::put('payment-methods', [PaymentMethodSettingsController::class, 'sync'])->middleware('can:business.manage');
             Route::post('payment-methods/custom', [PaymentMethodSettingsController::class, 'storeCustom'])->middleware('can:business.manage');
             Route::patch('payment-methods/custom/{method}', [PaymentMethodSettingsController::class, 'updateCustom'])->whereNumber('method')->middleware('can:business.manage');

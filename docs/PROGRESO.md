@@ -1,5 +1,11 @@
 # Progreso y evidencia
 
+## 2026-12-11 · Piloto Zelle / Atajos
+
+Configuración → Zelle · Prueba con iPhone. Solo avisos de diagnóstico por sucursal; sin abonos. Migración aditiva: dos tablas independientes de pagos y pedidos.
+`artisan test --filter='ZellePilotTest|StoreTenantIsolationTest'` con PHP 8.3, testing, SQLite local `:memory:`: 3 pruebas y 75 aserciones. `npm run build` correcto. `BSHOP_BROWSER_OFFLINE=1 npm run test:tablet -- tests/Browser/zelle-pilot-responsive.spec.ts --reporter=dot`: 6 perfiles con API simulada.
+Pendiente en dispositivos: ejemplo PRUEBA KEYLA, entrada de Mensaje de 24273, permisos, conectividad y ejecución bloqueada/desbloqueada en iPhone; comprobar la recepción en iPad.
+
 **Arquitectura vigente:** negocio único por instalación, por instrucción posterior
 del propietario. Los registros anteriores al apartado de conversión conservan
 la evidencia histórica; sus pruebas multiempresa no describen la versión actual.

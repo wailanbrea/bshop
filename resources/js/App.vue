@@ -55,6 +55,7 @@ const WhatsAppSettings = lazyView(() => import('./components/WhatsAppSettings.vu
 const WhatsAppAutomations = lazyView(() => import('./components/WhatsAppAutomations.vue'));
 const WhatsAppInboxView = lazyView(() => import('./components/WhatsAppInboxView.vue'));
 const PaymentMethodSettings = lazyView(() => import('./components/PaymentMethodSettings.vue'));
+const ZellePilot = lazyView(() => import('./components/ZellePilot.vue'));
 const InvoiceSettings = lazyView(() => import('./components/InvoiceSettings.vue'));
 const ReservationSettings = lazyView(() => import('./components/ReservationSettings.vue'));
 const SalesControlView = lazyView(() => import('./components/SalesControlView.vue'));
@@ -117,6 +118,7 @@ function resolveInitialPage(): string {
     return p;
 }
 const page = ref(resolveInitialPage());
+const zelleOpen = ref(false);
 const weeklyContextLocked = ref(false);
 const employeeContextLocked = ref(false);
 const basketBoard = ref<InstanceType<typeof BasketBoard>>(); const basketContextLocked=ref(false);
@@ -368,6 +370,10 @@ onUnmounted(() => { unlockMenu?.(); if (waPollInterval) clearInterval(waPollInte
                             <details v-if="store" name="business-settings">
                                 <summary>Métodos de pago</summary>
                                 <PaymentMethodSettings :store="store" />
+                            </details>
+                            <details v-if="store" name="business-settings" @toggle.self="zelleOpen = ($event.target as HTMLDetailsElement).open">
+                                <summary>Zelle · Prueba con iPhone</summary>
+                                <ZellePilot v-if="zelleOpen" :key="store.id" :store="store" />
                             </details>
                             <details v-if="store" name="business-settings">
                                 <summary>Diseño de factura</summary>
