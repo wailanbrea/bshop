@@ -1,5 +1,12 @@
 # Progreso y evidencia
 
+## 2026-12-14 · Envíos: cola de impresión
+
+- Orden de compra de etiqueta, agrupación por día del negocio, filtros de dirección e impresión, páginas de 30 pedidos y confirmación parcial auditada. Generar el PDF no confirma impresión.
+- `.\.runtime\php83\php.exe artisan test --filter='test_shipping_queue|test_print_status_and_dispatch|test_purchased_label_is_unique'`: testing, SQLite local `:memory:`, 6 pruebas y 208 aserciones aprobadas.
+- `npm run build` correcto. `BSHOP_BROWSER_OFFLINE=1 npm run test:tablet -- tests/Browser/baskets.spec.ts -g 'shipping (queue|cards|history)' --reporter=dot`: 18 aprobadas en seis perfiles simulados, con datos ficticios.
+- Pendientes: publicación y prueba física de impresión en el equipo de Keyla.
+
 ## 2026-12-11 · Piloto Zelle / Atajos
 
 Configuración → Zelle · Prueba con iPhone. Solo avisos de diagnóstico por sucursal; sin abonos. Migración aditiva: dos tablas independientes de pagos y pedidos.

@@ -69,6 +69,9 @@ class BasketBoardTest extends TestCase
     {
         $id = $this->basket();
         $this->edit($id, 0, '1')->assertOk();
+        $this->postJson($this->root()."/sales/orders/$id/payment", [
+            'version' => 1, 'request_key' => (string) Str::uuid(), 'amount' => '25', 'payment_method' => 'cash',
+        ])->assertOk();
         $root = $this->root().'/shipping';
         $secret = 'shipping-webhook-fixture-secret';
         DB::table('store_whatsapp_configs')->updateOrInsert(['store_id' => $this->store], [
@@ -269,6 +272,40 @@ class BasketBoardTest extends TestCase
         $this->getJson("$root/pending-orders?filter=all")->assertOk()->assertJsonCount(0, 'data')->assertJsonPath('counts.all', 0);
         $this->getJson("$root/shipments?status=quoted")->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $manual->id);
         $this->assertDatabaseHas('shipments', ['id' => $quote->id, 'order_id' => $id]);
+    }
+
+    public function test_shipping_queue_orders_by_label_age_and_filters_before_paging(): void
+    {
+        $root = $this->root().'/shipping';
+        $ids = [];
+        foreach ([$this->customer, Customer::factory()->create(['shipping_address' => [
+            'line1' => '1 Main St', 'city' => 'Hartford', 'state' => 'CT', 'postal_code' => '06101',
+        ]])] as $customer) {
+            $ids[] = $id = $this->basket($customer);
+            $this->edit($id, 0, '1')->assertOk();
+            $this->postJson($this->root()."/sales/orders/$id/payment", [
+                'version' => 1, 'request_key' => (string) Str::uuid(), 'amount' => '25', 'payment_method' => 'cash',
+            ])->assertOk();
+        }
+        $this->getJson("$root/pending-orders?filter=without_label&queue=ready")->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ids[1])->assertJsonPath('queue_counts.waiting', 1);
+        foreach ($ids as $index => $id) {
+            $labels[] = Shipment::create([
+                'store_id' => $this->store, 'order_id' => $id, 'mode' => 'production',
+                'status' => 'purchased', 'purchased_at' => now()->subDays($index),
+                'label_url' => 'https://example.test/label.pdf',
+            ]);
+        }
+        $url = "$root/pending-orders?filter=with_label";
+        $this->getJson("$url&queue=unprinted")->assertOk()->assertJsonPath('data.0.id', $ids[0])
+            ->assertJsonPath('queue_counts.unprinted', 2)->assertJsonPath('meta.total', 2);
+        foreach ([1, 2] as $attempt) {
+            $this->postJson("$root/shipments/{$labels[0]->id}/mark-printed")->assertOk()->assertJsonPath('data.print_count', 1);
+        }
+        $this->getJson("$url&queue=unprinted")->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $ids[1])->assertJsonPath('queue_counts.printed', 1);
+        $this->getJson("$url&queue=printed")->assertOk()->assertJsonPath('data.0.id', $ids[0]);
+        $this->assertDatabaseHas('audit_logs', ['event' => 'shipping.label.printed', 'entity_id' => $labels[0]->id]);
     }
 
     public function test_print_status_and_dispatch_evidence_are_independent(): void

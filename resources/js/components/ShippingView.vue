@@ -6,6 +6,7 @@ import { amount } from '../catalog';
 import { extractCleanPhone, looksLikeFullAddress, parseAddressText, pasteCleanPhone, readClipboardText } from '../lib/parseAddress';
 import type { Business, Store } from '../types';
 import ShippingScanFormsPanel from './ShippingScanFormsPanel.vue';
+import AppDialog from './AppDialog.vue';
 
 type ShippingAddressForm = {
     name: string;
@@ -45,6 +46,7 @@ type ShippingSettingsData = {
 };
 
 type PendingOrder = {
+    address_ready: boolean;
     id: number;
     number: string;
     order_kind: string;
@@ -189,6 +191,20 @@ const testingConnection = ref(false);
 
 // Pending orders & quote state
 const pendingOrders = ref<PendingOrder[]>([]);
+const orderList = ref<HTMLElement>();
+const orderPage = ref(1);
+const orderLastPage = ref(1);
+const ordersBusy = ref(false);
+const queueCounts = ref<Record<string, number>>({});
+const addressQueue = ref('all');
+const labelQueue = ref('unprinted');
+const queue = computed(() => orderFilter.value === 'with_label' ? labelQueue.value
+    : orderFilter.value === 'without_label' ? addressQueue.value : 'all');
+const queueOptions = computed(() => orderFilter.value === 'with_label'
+    ? [['unprinted', 'Pendientes'], ['printed', 'Impresas'], ['all', 'Todas']]
+    : [['ready', 'Dirección completa'], ['waiting', 'Esperando dirección'], ['all', 'Todas']]);
+const pageLabels = computed(() => pendingOrders.value.flatMap(({latest_shipment: label}) =>
+    label?.label_url && !label.printed_at ? [label.id] : []));
 const orderFilter = ref<'without_label' | 'with_label' | 'shipped' | 'all'>('without_label');
 const paymentFilter = ref<'all' | 'paid' | 'pending'>('all');
 let pendingOrdersRequest = 0;
@@ -248,7 +264,7 @@ const quotedShipment = ref<ShipmentRecord | null>(null);
 const selectedExistingLabel = computed(() => purchasedShipment.value?.order_id === selectedOrderId.value && purchasedShipment.value?.mode === 'production'
     ? purchasedShipment.value
     : pendingOrders.value.find(order => order.id === selectedOrderId.value)?.latest_shipment);
-const selectedOrder = computed(() => pendingOrders.value.find(order => order.id === selectedOrderId.value));
+const selectedOrder = ref<PendingOrder>();
 const quotedRates = ref<RateOption[]>([]);
 const purchasedShipment = ref<ShipmentRecord | null>(null);
 
@@ -260,7 +276,17 @@ const printingBatch = ref(false);
 const batchPdfUrl = ref<string | null>(null);
 const batchPdfBlob = ref<Blob | null>(null);
 const batchPdfCount = ref(0);
-const batchPrintableIds = ref<number[]>([]);
+type PrintItem = {id: number; description: string; reprint: boolean};
+const batchItems = ref<PrintItem[]>([]);
+const reviewing = ref<PrintItem[]>([]);
+const printedSelection = ref<number[]>([]);
+function reviewPrint(items: PrintItem[]) {
+    reviewing.value = items;
+    printedSelection.value = items.map(item => item.id);
+}
+function reviewSingle(label: ShipmentRecord) {
+    reviewPrint([{id: label.id, description: `${shipmentReference(label)} · ${label.customer?.full_name || label.tracking_code || ''}`, reprint: !!label.printed_at}]);
+}
 const confirmingBatch = ref(false);
 const batchPdfFilename = ref('etiquetas-4x6.pdf');
 const historyDetail = ref<HTMLElement | null>(null);
@@ -310,12 +336,12 @@ function clearLabelSelection() {
 }
 
 function clearBatchPdf() {
+    batchItems.value = [];
     if (batchPdfUrl.value) {
         URL.revokeObjectURL(batchPdfUrl.value);
         batchPdfUrl.value = null;
         batchPdfBlob.value = null;
         batchPdfCount.value = 0;
-        batchPrintableIds.value = [];
     }
 }
 
@@ -376,6 +402,7 @@ async function printLabelIds(shipmentIds: number[], allowReprint = false) {
         const labels = (res.data?.data?.labels || []) as Array<{
             id: number;
             order_number: string | null;
+            printed_at: string | null;
             customer_name: string | null;
             tracking_code: string | null;
             content_type: string | null;
@@ -448,7 +475,10 @@ async function printLabelIds(shipmentIds: number[], allowReprint = false) {
         batchPdfBlob.value = blob;
         batchPdfUrl.value = objectUrl;
         batchPdfCount.value = addedCount;
-        batchPrintableIds.value = includedIds;
+        batchItems.value = labels.filter(label => includedIds.includes(label.id)).map(label => ({
+            id: label.id, reprint: !!label.printed_at,
+            description: `#${label.order_number || label.id} · ${label.customer_name || label.tracking_code || 'Envío manual'}`,
+        }));
         batchPdfFilename.value = `etiquetas-4x6-${stamp}.pdf`;
 
         selectedLabelIds.value = [];
@@ -460,9 +490,7 @@ async function printLabelIds(shipmentIds: number[], allowReprint = false) {
         await loadHistory(historyPage.value);
 
         const opened = window.open(objectUrl, '_blank');
-        if (!opened) {
-            await nextTick();
-        }
+        if (opened) reviewPrint(batchItems.value);
     } catch (e) {
         error.value = errorMessage(e);
     } finally {
@@ -471,24 +499,30 @@ async function printLabelIds(shipmentIds: number[], allowReprint = false) {
 }
 
 async function printSelectedLabels() {
-    const allowReprint = historyPrintStatus.value !== 'unprinted' || hasSelectedPrinted.value;
-    await printLabelIds(selectedLabelIds.value, allowReprint);
+    await printLabelIds(selectedLabelIds.value, hasSelectedPrinted.value);
 }
 
 async function confirmBatchPrinted() {
-    if (!root.value || !batchPrintableIds.value.length || confirmingBatch.value) return;
+    if (!root.value || !printedSelection.value.length || confirmingBatch.value) return;
+    const endpoint = root.value;
     confirmingBatch.value = true;
     const failed: number[] = [];
     let confirmed = 0;
-    for (const id of batchPrintableIds.value) {
+    for (const {id, reprint} of reviewing.value.filter(item => printedSelection.value.includes(item.id))) {
         try {
-            await api.post(`${root.value}/shipments/${id}/mark-printed`);
+            const res = await api.post(`${endpoint}/shipments/${id}/mark-printed`, {reprint});
+            if (root.value !== endpoint) break;
+            if (purchasedShipment.value?.id === id) Object.assign(purchasedShipment.value, res.data.data);
+            if (selectedOrder.value?.latest_shipment?.id === id) selectedOrder.value.latest_shipment.printed_at = res.data.data.printed_at;
+            selectedLabelIds.value = selectedLabelIds.value.filter(value => value !== id);
+            batchItems.value = batchItems.value.filter(item => item.id !== id);
             confirmed++;
         } catch {
             failed.push(id);
         }
     }
-    batchPrintableIds.value = failed;
+    reviewing.value = [];
+    if (batchItems.value.length !== batchPdfCount.value) clearBatchPdf();
     notice.value = `${confirmed} etiqueta(s) confirmada(s) como impresas. Esto no confirma el despacho.`;
     error.value = failed.length ? `No se pudieron confirmar ${failed.length} etiqueta(s). Puedes volver a intentar.` : '';
     await Promise.all([loadHistory(1), loadPendingOrders()]);
@@ -499,21 +533,6 @@ async function reprintShipment(shipment: ShipmentRecord) {
     await printLabelIds([shipment.id], true);
 }
 
-async function markShipmentPrinted(shipment: ShipmentRecord) {
-    if (!root.value || shipment.status !== 'purchased') return;
-    try {
-        const res = await api.post(`${root.value}/shipments/${shipment.id}/mark-printed`);
-        shipment.printed_at = res.data?.data?.printed_at || new Date().toISOString();
-        shipment.print_count = res.data?.data?.print_count ?? ((shipment.print_count || 0) + 1);
-        const order = pendingOrders.value.find(item => item.latest_shipment?.id === shipment.id);
-        if (order?.latest_shipment) order.latest_shipment.printed_at = shipment.printed_at;
-        selectedLabelIds.value = selectedLabelIds.value.filter(id => id !== shipment.id);
-        notice.value = 'Etiqueta marcada como impresa. Esto no confirma el despacho.';
-        await loadHistory(1);
-    } catch (e) {
-        error.value = errorMessage(e);
-    }
-}
 
 async function pastePhoneInto(target: ShippingAddressForm) {
     const cleaned = await pasteCleanPhone('+1');
@@ -565,7 +584,21 @@ function eventSummary(ev: ShipmentEventItem): { message: string; location: strin
 function formatDateTime(iso: string | null): string {
     if (!iso) return '—';
     const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('es');
+    return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('es', {timeZone: props.business?.timezone});
+}
+
+function labelDay(order?: PendingOrder) {
+    const iso = order?.latest_shipment?.purchased_at;
+    if (!iso) return 'Sin fecha';
+    const zone = props.business?.timezone;
+    const day = (date: Date) => date.toLocaleDateString('sv-SE', {timeZone: zone});
+    const today = day(new Date());
+    const yesterday = new Date(`${today}T00:00:00Z`);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const date = new Date(iso);
+    if (day(date) === today) return 'Hoy';
+    if (day(date) === yesterday.toISOString().slice(0, 10)) return 'Ayer';
+    return date.toLocaleDateString('es', {dateStyle: 'long', timeZone: zone});
 }
 
 const trackingLabels: Record<string, string> = {
@@ -734,6 +767,7 @@ async function requestAddressByWhatsApp() {
 }
 
 function selectPendingOrder(order: PendingOrder) {
+    selectedOrder.value = order;
     oneTimeAddress.value = false;
     originalAddress.value = null;
     selectedOrderId.value = order.id;
@@ -793,6 +827,7 @@ function selectPendingOrder(order: PendingOrder) {
 }
 
 function startManualShipment() {
+    selectedOrder.value = undefined;
     oneTimeAddress.value = false;
     originalAddress.value = null;
     selectedOrderId.value = null;
@@ -860,24 +895,39 @@ async function loadSettings(autoSwitchTab = false) {
     }
 }
 
-async function loadPendingOrders() {
+async function loadPendingOrders(page = 1) {
     if (!root.value) return;
     const request = ++pendingOrdersRequest;
+    ordersBusy.value = true;
     try {
         const res = await api.get(`${root.value}/pending-orders`, {
             params: {
                 filter: orderFilter.value,
+                queue: queue.value, page,
                 payment: paymentFilter.value,
                 q: orderSearch.value.trim() || undefined,
             },
         });
         if (request !== pendingOrdersRequest) return;
         pendingOrders.value = Array.isArray(res.data?.data) ? res.data.data : [];
+        const current = pendingOrders.value.find(order => order.id === selectedOrderId.value);
+        if (current) {
+            selectedOrder.value = current;
+            if (current.latest_shipment && purchasedShipment.value?.id === current.latest_shipment.id) {
+                purchasedShipment.value.printed_at = current.latest_shipment.printed_at;
+            }
+        }
+        orderPage.value = res.data?.meta?.current_page ?? 1;
+        orderLastPage.value = res.data?.meta?.last_page ?? 1;
+        queueCounts.value = res.data?.queue_counts ?? {};
+        orderList.value?.scrollTo(0, 0);
         if (res.data?.counts) {
             orderCounts.value = res.data.counts;
         }
     } catch (e) {
         if (request === pendingOrdersRequest) error.value = errorMessage(e);
+    } finally {
+        if (request === pendingOrdersRequest) ordersBusy.value = false;
     }
 }
 
@@ -1071,7 +1121,10 @@ async function buyLabel(rate: RateOption) {
         purchasedShipment.value = bought;
         quotedShipment.value = null;
         quotedRates.value = [];
-        if (bought.mode === 'production' && bought.order_id) orderFilter.value = 'with_label';
+        if (bought.mode === 'production' && bought.order_id) {
+            labelQueue.value = 'unprinted';
+            orderFilter.value = 'with_label';
+        }
         notice.value = `¡Etiqueta comprada! Tracking: ${bought.tracking_code || 'generado'}.`;
         await Promise.all([loadPendingOrders(), loadHistory(1)]);
     } catch (e) {
@@ -1088,7 +1141,10 @@ async function recoverLabel(shipment: ShipmentRecord) {
     notice.value = '';
     try {
         const result = await api.post(`${root.value}/shipments/${shipment.id}/buy`, { rate_id: shipment.rate_id });
-        if (result.data.data.mode === 'production' && shipment.order_id) orderFilter.value = 'with_label';
+        if (result.data.data.mode === 'production' && shipment.order_id) {
+            labelQueue.value = 'unprinted';
+            orderFilter.value = 'with_label';
+        }
         notice.value = 'Compra confirmada por EasyPost. La etiqueta está disponible.';
         await Promise.all([loadHistory(1), loadPendingOrders()]);
     } catch (e) {
@@ -1206,12 +1262,21 @@ async function copyText(val: string, label: string) {
     }
 }
 
-watch([orderFilter, paymentFilter], () => loadPendingOrders());
+watch([orderFilter, paymentFilter, queue], () => {
+    pendingOrders.value = [];
+    queueCounts.value = {};
+    loadPendingOrders();
+});
 watch([historyStatus, historyPrintStatus, historyMode, historyTracking, historyCarrier], () => {
     selectedLabelIds.value = [];
     loadHistory(1);
 });
 watch(() => props.store?.id, async () => {
+    selectedOrder.value = undefined;
+    selectedOrderId.value = null;
+    purchasedShipment.value = null;
+    reviewing.value = [];
+    clearBatchPdf();
     await loadSettings(true);
     await Promise.all([loadPendingOrders(), loadHistory(1)]);
 });
@@ -1266,7 +1331,7 @@ onUnmounted(() => {
                     <button type="button" class="text-button" @click="startManualShipment">+ Envío manual</button>
                 </div>
                 <div class="ship-search-row">
-                    <input v-model="orderSearch" type="search" placeholder="Buscar pedido o clienta…" @input="loadPendingOrders" />
+                    <input v-model="orderSearch" type="search" placeholder="Buscar pedido o clienta…" @input="loadPendingOrders()" />
                 </div>
                 <p class="muted">Cada pedido aparece en una sola categoría; «Todos» los incluye a todos.</p>
                 <div class="ship-order-filters ship-pill-scroll" role="group" aria-label="Filtrar pedidos por estado de envío">
@@ -1283,11 +1348,33 @@ onUnmounted(() => {
                         Todos ({{ orderCounts.all }})
                     </button>
                 </div>
-                <div v-if="!pendingOrders.length" class="muted ship-empty">No hay pedidos en este filtro. Puedes cambiar de filtro o crear un envío manual.</div>
-                <div v-else class="ship-order-list">
+                <div v-if="orderFilter === 'with_label' || orderFilter === 'without_label'" class="ship-order-filters" role="group" aria-label="Cola de trabajo">
+                    <button v-for="[key, text] in queueOptions" :key="key" type="button" class="ship-filter-pill"
+                        :class="{active: queue === key}" :aria-pressed="queue === key"
+                        @click="orderFilter === 'with_label' ? labelQueue = key : addressQueue = key">
+                        {{ text }}<template v-if="queueCounts[key] != null"> ({{ queueCounts[key] }})</template>
+                    </button>
+                    <button type="button" class="ship-filter-pill" :disabled="ordersBusy" @click="loadPendingOrders()">Actualizar</button>
+                </div>
+                <button v-if="orderFilter === 'with_label' && pageLabels.length" type="button" class="button primary"
+                    :disabled="ordersBusy || printingBatch" @click="printLabelIds(pageLabels)">
+                    {{ printingBatch ? 'Preparando…' : `Imprimir pendientes de esta página (${pageLabels.length})` }}
+                </button>
+                <div v-if="batchPdfUrl" class="ship-actions-row">
+                    <button type="button" class="button secondary" @click="openBatchPdf">Abrir PDF ({{ batchPdfCount }})</button>
+                    <button type="button" class="button secondary" @click="reviewPrint(batchItems)">Confirmar impresión</button>
+                    <button type="button" class="button secondary" @click="clearBatchPdf">Cerrar PDF</button>
+                </div>
+                <div v-if="orderLastPage > 1" class="ship-pagination">
+                    <button type="button" class="button secondary" :disabled="ordersBusy || orderPage <= 1" @click="loadPendingOrders(orderPage - 1)">Anterior</button>
+                    <span>{{ orderPage }} / {{ orderLastPage }}</span>
+                    <button type="button" class="button secondary" :disabled="ordersBusy || orderPage >= orderLastPage" @click="loadPendingOrders(orderPage + 1)">Siguiente</button>
+                </div>
+                <div v-if="!pendingOrders.length" class="muted ship-empty" role="status">{{ ordersBusy ? 'Cargando…' : 'No hay pedidos en este filtro.' }}</div>
+                <div v-else ref="orderList" class="ship-order-list">
+                    <template v-for="(order, index) in pendingOrders" :key="order.id">
+                    <strong v-if="orderFilter === 'with_label' && (!index || labelDay(order) !== labelDay(pendingOrders[index - 1]))" class="ship-day">{{ labelDay(order) }}</strong>
                     <button
-                        v-for="order in pendingOrders"
-                        :key="order.id"
                         type="button"
                         class="ship-order-card"
                         :class="{ 'is-selected': selectedOrderId === order.id }"
@@ -1298,11 +1385,16 @@ onUnmounted(() => {
                             <span class="ship-order-top">
                                 <span class="ship-card-heading">
                                     <span class="ship-card-id">#{{ order.number }}</span>
-                                    <span v-if="order.created_at" class="ship-card-date">◷ <time :datetime="order.created_at">{{ formatDateTime(order.created_at) }}</time></span>
+                                    <span v-if="order.latest_shipment?.purchased_at" class="ship-card-date">Etiqueta creada: <time :datetime="order.latest_shipment.purchased_at">{{ formatDateTime(order.latest_shipment.purchased_at) }}</time></span>
+                                    <span v-else-if="order.created_at" class="ship-card-date">Pedido: <time :datetime="order.created_at">{{ formatDateTime(order.created_at) }}</time></span>
                                 </span>
                                 <span class="ship-card-total"><small>Total</small><strong class="ship-price">{{ amount(order.grand_total, order.currency) }}</strong></span>
                             </span>
                             <span class="ship-order-badges">
+                                <span v-if="orderFilter === 'without_label'" class="ship-mini-pill" :class="order.address_ready ? 'is-prod' : 'is-warn'">{{ order.address_ready ? 'Dirección completa' : 'Esperando dirección' }}</span>
+                                <span v-if="order.latest_shipment" class="ship-mini-pill" :class="order.latest_shipment.printed_at ? 'is-prod' : 'is-warn'">
+                                    {{ order.latest_shipment.printed_at ? `Impresa: ${formatDateTime(order.latest_shipment.printed_at)}` : 'Pendiente de impresión' }}
+                                </span>
                                 <span class="ship-mini-pill" :class="order.paid ? 'is-prod' : 'is-warn'">
                                     {{ order.paid ? 'Pagado' : Number(order.paid_total) > 0 ? 'Abono parcial' : 'Pendiente de pago' }}
                                 </span>
@@ -1322,20 +1414,20 @@ onUnmounted(() => {
                         <span class="ship-card-footer">
                             <span class="ship-card-meta">
                             <span class="ship-mini-pill">Etiqueta: {{ order.latest_shipment ? 'creada' : 'sin crear' }}</span>
-                            <span v-if="order.latest_shipment" class="ship-mini-pill">Impresión: {{ order.latest_shipment.printed_at ? 'confirmada' : 'pendiente' }}</span>
                             <span class="ship-mini-pill">Despacho: {{ order.dispatch_source === 'carrier' ? 'confirmado por transportista' : order.dispatch_source === 'manual' ? 'confirmado manualmente' : order.dispatch_source === 'unverified' ? 'por verificar' : 'pendiente' }}</span>
                             <span v-if="order.latest_shipment" class="ship-mini-pill">Rastreo: {{ trackingLabels[order.latest_shipment.tracking_status || ''] || 'información pendiente' }}</span>
                             <span v-if="order.latest_shipment?.tracking_code" class="ship-card-tracking">{{ order.latest_shipment.carrier }} · {{ order.latest_shipment.tracking_code }}</span>
                             </span>
                         </span>
                     </button>
+                    </template>
                 </div>
             </section>
 
             <section class="panel ship-form-col">
                 <div class="ship-mobile-back">
                     <button type="button" class="button secondary" @click="mobileShowForm = false">← Pedidos</button>
-                    <strong>{{ selectedOrderId ? `Pedido #${pendingOrders.find(o => o.id === selectedOrderId)?.number || selectedOrderId}` : 'Envío manual' }}</strong>
+                    <strong>{{ selectedOrderId ? `Pedido #${selectedOrder?.number || selectedOrderId}` : 'Envío manual' }}</strong>
                 </div>
 
                 <div v-if="!settings?.active_key_configured" class="notice">
@@ -1344,6 +1436,7 @@ onUnmounted(() => {
                 <div v-if="selectedOrder" class="ship-purchased-box" aria-label="Estado del pedido seleccionado">
                     <strong>Pedido #{{ selectedOrder.number }}</strong>
                     <p>Etiqueta: {{ selectedOrder.latest_shipment ? 'creada' : 'sin crear' }} · Impresión: {{ selectedOrder.latest_shipment ? (selectedOrder.latest_shipment.printed_at ? 'confirmada' : 'pendiente') : 'sin etiqueta' }}</p>
+                    <p v-if="selectedOrder.latest_shipment?.printed_at">Impresa: {{ formatDateTime(selectedOrder.latest_shipment.printed_at) }}</p>
                     <p>Despacho: {{ selectedOrder.dispatch_source === 'carrier' ? 'confirmado por transportista' : selectedOrder.dispatch_source === 'manual' ? 'confirmado manualmente' : selectedOrder.dispatch_source === 'unverified' ? 'por verificar' : 'pendiente' }}<template v-if="selectedOrder.latest_shipment"> · Rastreo: {{ trackingLabels[selectedOrder.latest_shipment.tracking_status || ''] || 'información pendiente' }}</template></p>
                 </div>
 
@@ -1357,10 +1450,10 @@ onUnmounted(() => {
                     </div>
                     <p>Tracking: <strong>{{ purchasedShipment.tracking_code }}</strong> · Costo: <strong class="ship-price">{{ amount(purchasedShipment.rate_amount || '0', purchasedShipment.currency) }}</strong></p>
                     <div class="ship-actions-row">
-                        <a v-if="purchasedShipment.label_url" :href="purchasedShipment.label_url" target="_blank" rel="noopener noreferrer" class="button primary">
+                        <a v-if="purchasedShipment.label_url" :href="purchasedShipment.label_url" @click="reviewSingle(purchasedShipment)" target="_blank" rel="noopener noreferrer" class="button primary">
                             {{ purchasedShipment.printed_at ? 'Reimprimir / Descargar etiqueta 4×6' : 'Imprimir / Descargar etiqueta 4×6' }}
                         </a>
-                        <button v-if="purchasedShipment.label_url && !purchasedShipment.printed_at" type="button" class="button secondary" @click="markShipmentPrinted(purchasedShipment)">Confirmar que ya imprimí</button>
+                        <button v-if="purchasedShipment.label_url && !purchasedShipment.printed_at" type="button" class="button secondary" @click="reviewSingle(purchasedShipment)">Confirmar que ya imprimí</button>
                         <a v-if="purchasedShipment.tracker_public_url" :href="purchasedShipment.tracker_public_url" target="_blank" rel="noopener noreferrer" class="button secondary">
                             Ver rastreo
                         </a>
@@ -1630,8 +1723,8 @@ onUnmounted(() => {
                     <button type="button" class="button secondary" @click="downloadBatchPdf">
                         Descargar PDF
                     </button>
-                    <button v-if="batchPrintableIds.length" type="button" class="button secondary" :disabled="confirmingBatch" @click="confirmBatchPrinted">
-                        {{ confirmingBatch ? 'Confirmando…' : `Confirmar impresión de ${batchPrintableIds.length} etiqueta(s)` }}
+                    <button v-if="batchItems.length" type="button" class="button secondary" :disabled="confirmingBatch" @click="reviewPrint(batchItems)">
+                        Confirmar impresión de {{ batchItems.length }} etiqueta(s)
                     </button>
                     <button type="button" class="button secondary" @click="clearBatchPdf">Cerrar</button>
                 </div>
@@ -1725,8 +1818,8 @@ onUnmounted(() => {
                         Destino de la etiqueta: {{ [selectedHistoryShipment.to_address.street1, selectedHistoryShipment.to_address.street2, selectedHistoryShipment.to_address.city, selectedHistoryShipment.to_address.state, selectedHistoryShipment.to_address.zip, selectedHistoryShipment.to_address.country].filter(Boolean).join(', ') }}
                     </p>
                     <div class="ship-actions-row">
-                        <a v-if="selectedHistoryShipment.label_url && !isShipmentPrinted(selectedHistoryShipment)" :href="selectedHistoryShipment.label_url" target="_blank" rel="noopener noreferrer" class="button primary">Etiqueta 4×6</a>
-                        <button v-if="selectedHistoryShipment.label_url && selectedHistoryShipment.status === 'purchased' && !isShipmentPrinted(selectedHistoryShipment)" type="button" class="button secondary" @click="markShipmentPrinted(selectedHistoryShipment)">Confirmar que ya imprimí</button>
+                        <a v-if="selectedHistoryShipment.label_url && !isShipmentPrinted(selectedHistoryShipment)" :href="selectedHistoryShipment.label_url" @click="reviewSingle(selectedHistoryShipment)" target="_blank" rel="noopener noreferrer" class="button primary">Etiqueta 4×6</a>
+                        <button v-if="selectedHistoryShipment.label_url && selectedHistoryShipment.status === 'purchased' && !isShipmentPrinted(selectedHistoryShipment)" type="button" class="button secondary" @click="reviewSingle(selectedHistoryShipment)">Confirmar que ya imprimí</button>
                         <a v-if="selectedHistoryShipment.tracker_public_url" :href="selectedHistoryShipment.tracker_public_url" target="_blank" rel="noopener noreferrer" class="button secondary">Abrir rastreo</a>
                         <button v-if="selectedHistoryShipment.tracking_code" type="button" class="button secondary" @click="copyText(selectedHistoryShipment.tracking_code, 'Rastreo')">Copiar rastreo</button>
                         <button v-if="selectedHistoryShipment.tracking_code" type="button" class="button secondary" @click="openWhatsAppTracking(selectedHistoryShipment)">WhatsApp</button>
@@ -1863,9 +1956,26 @@ onUnmounted(() => {
         </section>
     </div>
     <p v-else class="notice">Selecciona una sucursal autorizada para administrar envíos.</p>
+    <AppDialog :open="!!reviewing.length" title="¿Qué etiquetas se imprimieron correctamente?" :busy="confirmingBatch" @close="reviewing = []">
+        <p>Deja marcadas solo las que salieron bien. Confirmar la impresión no registra el despacho.</p>
+        <label v-for="item in reviewing" :key="item.id" class="ship-print-item">
+            <input v-model="printedSelection" type="checkbox" :value="item.id" :disabled="confirmingBatch">
+            <span>{{ item.description }}{{ item.reprint ? ' · Reimpresión' : '' }}</span>
+        </label>
+        <template #footer>
+            <button type="button" class="button secondary" :disabled="confirmingBatch" @click="reviewing = []">No se imprimieron</button>
+            <button type="button" class="button primary" :disabled="confirmingBatch || !printedSelection.length" @click="confirmBatchPrinted">
+                {{ confirmingBatch ? 'Confirmando…' : `Confirmar impresión (${printedSelection.length})` }}
+            </button>
+        </template>
+    </AppDialog>
 </template>
 
 <style scoped>
+.ship-day { padding: 10px 4px 2px; color: #532ea8; font-size: 16px; }
+.ship-print-item { display: flex; align-items: center; min-height: 48px; gap: 12px; cursor: pointer; overflow-wrap: anywhere; }
+.ship-print-item input { width: 22px; height: 22px; flex: none; }
+.ship-order-badges .ship-mini-pill { white-space: normal; }
 .ship-shell { display: grid; gap: 18px; }
 .ship-header { display: grid; gap: 12px; }
 .ship-status-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

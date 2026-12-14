@@ -303,6 +303,43 @@ test('shipping cards and selected details keep print and dispatch states consist
     for (const number of ['1', '2', '3']) await expect(page.getByRole('button', {name: new RegExp(`#${number}.*Cliente QA`)})).toBeVisible();
 });
 
+test('shipping queue confirms only printed labels from the PDF', async ({page, board: _state}) => {
+    const confirmed: number[] = [];
+    await page.route('**/shipping/settings', route => route.fulfill({json: {data: {
+        mode: 'production', active_key_configured: true, package_presets: [],
+    }}}));
+    await page.route('**/shipping/shipments**', route => route.fulfill({json: {data: []}}));
+    await page.route('**/shipping/shipments/*/mark-printed', route => {
+        const id = Number(route.request().url().split('/').at(-2));
+        confirmed.push(id);
+        return route.fulfill({json: {data: {id, printed_at: new Date().toISOString()}}});
+    });
+    await page.route('**/shipping/pending-orders**', route => {
+        const params = new URL(route.request().url()).searchParams;
+        const data = params.get('filter') !== 'with_label' ? [] : [1, 2].filter(id => !confirmed.includes(id)).map(id => ({
+            id, number: String(id), paid: true, grand_total: '25', currency: 'USD', customer: {full_name: `QA ${id}`},
+            latest_shipment: {id, label_url: 'https://example.test/label.pdf', purchased_at: new Date().toISOString()},
+        }));
+        return route.fulfill({json: {data, counts: {without_label: 0, with_label: 2, shipped: 0, all: 2}}});
+    });
+    await page.route('**/shipping/batch-labels', route => route.fulfill({json: {data: {labels: [1, 2].map(id => ({
+        id, order_number: String(id), customer_name: `QA ${id}`, content_type: 'image/png',
+        file_base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=',
+    }))}}}));
+    await page.goto('/app/envios');
+    await page.getByRole('button', {name: /Con etiqueta/}).first().click();
+    await expect(page.locator('.ship-day')).toHaveText('Hoy');
+    await page.getByRole('button', {name: /Imprimir pendientes de esta página/}).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    expect(confirmed).toEqual([]);
+    await dialog.getByRole('checkbox', {name: /QA 2/}).uncheck();
+    await dialog.getByRole('button', {name: 'Confirmar impresión (1)'}).click();
+    await expect(page.locator('.ship-order-card')).toHaveCount(1);
+    await expect(page.locator('.ship-order-card')).toContainText('QA 2');
+    expect(confirmed).toEqual([1]);
+});
+
 test('shipping history uses order cards to open one tracking timeline', async ({page, board: _state}) => {
     await page.addInitScript(() => {
         window.open = (url) => {
@@ -322,7 +359,7 @@ test('shipping history uses order cards to open one tracking timeline', async ({
     ], meta: {current_page: 1, last_page: 1}}}));
 
     await page.goto('/app/envios');
-    await page.getByRole('button', {name: 'Historial y rastreo'}).click();
+    await page.getByRole('button', {name: /Imprimir y rastreo/}).click();
     const grid = page.getByRole('region', {name: 'Envíos del historial'});
     await expect(page.getByRole('heading', {name: 'Eventos de rastreo'})).toHaveCount(0);
     const order = grid.getByRole('button', {name: /Pedido #85/});

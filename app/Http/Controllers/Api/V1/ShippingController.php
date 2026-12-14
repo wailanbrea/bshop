@@ -238,11 +238,52 @@ class ShippingController extends Controller
         $balances = OrderSettlement::withPaymentAmounts($query->toBase());
         $ranked = DB::query()->fromSub($balances, 'balances')->select('balances.*')
             ->selectRaw('CASE WHEN paid_total >= net_total AND (invoice_id IS NOT NULL OR grand_total > 0) THEN 1 ELSE 0 END AS is_paid');
+        $queue = $request->query('queue', 'all');
+        if ($filter === 'with_label') {
+            $latest = DB::table('shipments')->where('store_id', $storeId)
+                ->whereColumn('order_id', 'balances.id')->where('mode', 'production')->where('status', 'purchased')
+                ->orderByRaw('COALESCE(purchased_at, created_at) DESC')->orderByDesc('id')->limit(1);
+            $ranked->selectSub((clone $latest)->select('id'), 'label_id')
+                ->selectSub((clone $latest)->selectRaw('COALESCE(purchased_at, created_at)'), 'label_date')
+                ->selectSub($latest->select('printed_at'), 'label_printed');
+        } elseif ($filter === 'without_label') {
+            $ready = DB::table('customers')->selectRaw('1')->whereColumn('customers.id', 'balances.customer_id')
+                ->where('store_id', $storeId)->whereRaw("TRIM(full_name) <> ''");
+            $grammar = $ready->getGrammar();
+            foreach (['line1', 'city', 'state', 'postal_code'] as $field) {
+                $value = $grammar->wrap("shipping_address->$field");
+                if ($field === 'line1') {
+                    $value = "COALESCE(NULLIF($value, ''), address)";
+                }
+                $ready->whereRaw("TRIM($value) <> ''");
+            }
+            $ranked->selectSub($ready, 'address_ready');
+        }
         $ordersQuery = SalesOrder::query()->fromSub($ranked, 'orders')
             ->withCasts(['paid_total' => 'decimal:4', 'net_total' => 'decimal:4'])
             ->with('customer:id,full_name,phone,email,address,shipping_address')
             ->where('is_paid', 1);
-        $orderRows = $ordersQuery->orderByDesc('id')->limit(60)->get();
+        $queueCounts = [];
+        if (in_array($filter, ['with_label', 'without_label'], true)) {
+            [$column, $missing, $present] = $filter === 'with_label'
+                ? ['label_printed', 'unprinted', 'printed'] : ['address_ready', 'waiting', 'ready'];
+            $queueCounts = [
+                $missing => (clone $ordersQuery)->whereNull($column)->count(),
+                $present => (clone $ordersQuery)->whereNotNull($column)->count(),
+            ];
+            if ($queue === $missing) {
+                $ordersQuery->whereNull($column);
+            } elseif ($queue === $present) {
+                $ordersQuery->whereNotNull($column);
+            }
+            if ($filter === 'with_label') {
+                $ordersQuery->orderByDesc('label_date')->orderByDesc('label_id');
+            } else {
+                $ordersQuery->orderByDesc('address_ready');
+            }
+        }
+        $page = $ordersQuery->orderByDesc('id')->paginate(30);
+        $orderRows = $page->getCollection();
         $orderIds = $orderRows->pluck('id')->all();
         $invoiceDeliveries = DB::table('invoice_deliveries')
             ->whereIn('invoice_id', $orderRows->pluck('invoice_id')->filter()->unique())
@@ -253,6 +294,7 @@ class ShippingController extends Controller
                 ->whereIn('order_id', $orderIds)
                 ->where('mode', 'production')
                 ->where('status', 'purchased')
+                ->orderByRaw('COALESCE(purchased_at, created_at) DESC')
                 ->orderByDesc('id')
                 ->get()
                 ->groupBy('order_id')
@@ -284,6 +326,7 @@ class ShippingController extends Controller
                 'paid_total' => $order->paid_total,
                 'pending_total' => bccomp($pending, '0', 4) > 0 ? $pending : '0.0000',
                 'shipping_stage' => $shippingStage,
+                'address_ready' => (bool) $order->address_ready,
                 'dispatch_source' => $order->has_carrier_scan ? 'carrier' : ($order->is_dispatched && $order->has_manual_dispatch ? 'manual' : ($order->shipped_at ? 'unverified' : null)),
                 'grand_total' => (string) $order->grand_total,
                 'shipping_total' => (string) $order->shipping_total,
@@ -304,7 +347,7 @@ class ShippingController extends Controller
                     'label_url' => $latest->label_url,
                     'label_format' => $latest->label_format,
                     'to_address' => $latest->to_address,
-                    'purchased_at' => $latest->purchased_at?->toIso8601String(),
+                    'purchased_at' => ($latest->purchased_at ?? $latest->created_at)?->toIso8601String(),
                     'printed_at' => $latest->printed_at?->toIso8601String(),
                 ] : null,
                 'customer' => $customer ? [
@@ -342,6 +385,8 @@ class ShippingController extends Controller
 
         return response()->json([
             'data' => $orders,
+            'queue_counts' => $queueCounts,
+            'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'total' => $page->total()],
             'counts' => [
                 'without_label' => $countFor('without_label'),
                 'with_label' => $countFor('with_label'),
@@ -398,9 +443,6 @@ class ShippingController extends Controller
         } elseif ($printStatus === 'printed') {
             $query->whereNotNull('printed_at');
         }
-        if ($printStatus === 'all') {
-            $query->orderByRaw('CASE WHEN printed_at IS NULL THEN 0 ELSE 1 END');
-        }
         if ($dispatchStatus === 'shipped') {
             $query->where(function ($q) {
                 $q->whereIn('tracking_status', Shipment::DISPATCHED_TRACKING_STATUSES)
@@ -413,9 +455,7 @@ class ShippingController extends Controller
                     });
             });
         }
-        $query->orderByRaw(in_array($printStatus, ['printed', 'all'], true)
-            ? 'COALESCE(printed_at, purchased_at, created_at) DESC'
-            : 'COALESCE(purchased_at, created_at) DESC')->orderByDesc('id');
+        $query->orderByRaw('COALESCE(purchased_at, created_at) DESC')->orderByDesc('id');
         if ($q !== '') {
             $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q).'%';
             $query->where(function ($w) use ($pattern) {
@@ -901,6 +941,7 @@ class ShippingController extends Controller
             ->whereIn('id', $data['shipment_ids'])
             ->where('status', 'purchased')
             ->whereNotNull('label_url')
+            ->orderByRaw('COALESCE(purchased_at, created_at) DESC')
             ->orderByDesc('id');
 
         if (! $allowReprint) {
@@ -980,17 +1021,23 @@ class ShippingController extends Controller
         return response()->json(['data' => ['labels' => $labels]]);
     }
 
-    public function markPrinted(Request $request, StoreContext $context)
+    public function markPrinted(Request $request, StoreContext $context, AuditTrailService $audit)
     {
         $storeId = $context->store()->id;
-        $shipment = Shipment::where('store_id', $storeId)
-            ->where('status', 'purchased')
-            ->findOrFail($request->route('shipment'));
-
-        $shipment->forceFill([
-            'printed_at' => now(),
-            'print_count' => ((int) $shipment->print_count) + 1,
-        ])->save();
+        $shipment = DB::transaction(function () use ($storeId, $request, $audit) {
+            $shipment = Shipment::where('store_id', $storeId)->where('status', 'purchased')
+                ->lockForUpdate()->findOrFail($request->route('shipment'));
+            if (! $shipment->printed_at || $request->boolean('reprint')) {
+                $shipment->forceFill([
+                    'printed_at' => now(),
+                    'print_count' => ((int) $shipment->print_count) + 1,
+                ])->save();
+                $audit->record('shipping.label.printed', $shipment, after: [
+                    'print_count' => $shipment->print_count,
+                ], actor: $request->user());
+            }
+            return $shipment;
+        });
 
         return response()->json([
             'data' => [
@@ -1038,7 +1085,6 @@ class ShippingController extends Controller
         }
 
         $pagesHtml = [];
-        $now = now();
         foreach ($shipments as $s) {
             $labelUrl = (string) $s->label_url;
             $imageUrl = preg_match('/\.png(\?|$)/i', $labelUrl) ? $labelUrl : null;
@@ -1071,11 +1117,6 @@ class ShippingController extends Controller
                     $dataUri = null;
                 }
             }
-
-            $s->forceFill([
-                'printed_at' => $now,
-                'print_count' => ((int) $s->print_count) + 1,
-            ])->save();
 
             if ($dataUri) {
                 $pagesHtml[] = '<div class="page"><img src="'.$dataUri.'" alt="Etiqueta" /></div>';
