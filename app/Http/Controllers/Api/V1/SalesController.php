@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\Sales\BasketShipping;
+
 use App\Domain\Business\StoreContext;
 use App\Domain\Catalog\ProductSearch;
 use App\Domain\Media\VariantPhoto;
@@ -138,7 +140,12 @@ class SalesController extends Controller
 
     public function show(Request $request, StoreContext $context, SalesService $service)
     {
-        return response()->json(['data' => $service->present(SalesOrder::where('store_id', $context->store()->id)->findOrFail($request->route('order')))]);
+        $order = SalesOrder::where('store_id', $context->store()->id)->findOrFail($request->route('order'));
+        $data = $service->present($order);
+        if ($order->order_kind === 'reservation') {
+            $data['shipping'] = BasketShipping::detail($order, $data);
+        }
+        return response()->json(['data' => $data]);
     }
 
     public function change(Request $request, StoreContext $context, SalesService $service, InvoiceDocument $documents, WhatsAppTemplateDispatcher $whatsapp)

@@ -258,7 +258,14 @@ const filters = [
     ['invoiced', 'Facturado'],
     ['invoice_sent', 'Factura enviada'],
     ['paid', 'Pagado'],
+    ['no_label', 'Pagados · listos para etiqueta'],
+    ['waiting_address', 'Pagados · esperando dirección'],
+    ['label', 'Etiqueta creada · sin imprimir'],
+    ['dispatch_pending', 'Pendientes de despacho'],
     ['shipped', 'Enviado'],
+    ['transit', 'En tránsito'],
+    ['delivered', 'Entregados'],
+    ['incident', 'Con incidencias'],
     ['cancelled', 'Cancelados'],
 ];
 let listSequence = 0;
@@ -336,6 +343,13 @@ watch(gridView, () => {
 });
 function apply(order: SavedOrder) {
     selected.value = order;
+    if (order.shipping) {
+        const card = cards.value.find(item => item.id === order.id);
+        if (card) {
+            card.shipping = order.shipping;
+            card.shipped = !!order.shipping.source;
+        }
+    }
     selectedId.value = order.id;
     draft.value = fromOrder(order);
     base.value = JSON.stringify({
@@ -673,7 +687,44 @@ async function openExistingBasket() {
     bulkItems.value = {};
     await select(id);
 }
+function printed(id: number, at: string) {
+    if (selected.value?.shipping?.id === id) selected.value.shipping.printed_at = at;
+    const card = cards.value.find(item => item.shipping?.id === id);
+    if (card?.shipping) card.shipping.printed_at = at;
+    void load(page.value);
+}
+let refreshTimer: number;
+async function refreshShipping() {
+    const current = selected.value;
+    if (!props.active || document.hidden || locked.value || loading.value || dirty.value) return;
+    await load(page.value);
+    if (!current || current !== selected.value || locked.value || dirty.value) return;
+    try {
+        const response = await api.get(`${root.value}/sales/orders/${current.id}`);
+        if (current !== selected.value || locked.value || dirty.value) return;
+        const fresh: SavedOrder = response.data.data;
+        if (fresh.lock_version === current.lock_version) {
+            current.shipping = fresh.shipping;
+            current.whatsapp_delivery = fresh.whatsapp_delivery;
+        } else if (!modal.value) apply(fresh);
+    } catch {
+        // Keep the last successful detail until the next refresh.
+    }
+}
+watch(() => props.active, active => { if (active) void refreshShipping(); });
+watch(selected, async order => {
+    if (!order || order.shipping) return;
+    try {
+        const response = await api.get(`${root.value}/sales/orders/${order.id}`);
+        if (selected.value === order && order.lock_version === response.data.data.lock_version) {
+            order.shipping = response.data.data.shipping;
+        }
+    } catch {
+        // A history refresh must never turn a successful write into a failed one.
+    }
+});
 onMounted(async () => {
+    refreshTimer = window.setInterval(refreshShipping, 60000);
     await Promise.all([load(), loadPendingDepositRequests()]);
     try {
         whatsapp.value = (await api.get('/business/integrations/whatsapp/status')).data.data;
@@ -711,6 +762,7 @@ onActivated(() => {
     if (props.active) emit('contextLocked', locked.value);
 });
 onUnmounted(() => {
+    window.clearInterval(refreshTimer);
     ++listSequence;
     ++selectSequence;
     ++previewSequence;
@@ -816,7 +868,7 @@ onUnmounted(() => {
                 >Buscar apartado o cliente<input
                     v-model="query"
                     type="search"
-                    placeholder="Nombre, teléfono o número…"
+                    placeholder="Nombre, teléfono, pedido o rastreo…"
                     maxlength="120"
                     :disabled="locked"
             /></label>
@@ -863,6 +915,7 @@ onUnmounted(() => {
             <BasketDetailPanel
                 v-if="selected && draft"
                 :order="selected" :timezone="business.timezone"
+                @printed="printed"
                 :draft="draft"
                 :quote="quote"
                 :dirty="dirty"

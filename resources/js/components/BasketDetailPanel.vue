@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BasketShippingHistory from './BasketShippingHistory.vue';
 import axios from 'axios';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import type { BasketDraft, BasketQuote } from '../baskets';
@@ -30,6 +31,7 @@ const props = defineProps<{
     whatsapp: { ready: boolean; reason: string };
 }>();
 const emit = defineEmits<{
+    printed: [id: number, at: string];
     quantity: [number, string];
     remove: [number];
     shipping: [string];
@@ -222,6 +224,7 @@ onUnmounted(() => {
                 </button>
             </div>
         </header>
+        <BasketShippingHistory v-if="order.shipping" :key="order.id" :order="order" :info="order.shipping" :timezone="timezone" :root="root" @printed="(id, at) => emit('printed', id, at)" />
         <div v-if="sellerEditing" class="notice" role="region" aria-label="Asignación de vendedor">
             <p v-if="sellerError" class="notice error" role="alert">{{ sellerError }}</p>
             <div class="actions" style="align-items:end;flex-wrap:wrap">
@@ -414,7 +417,8 @@ onUnmounted(() => {
                     : ''
             }}
         </p>
-        <p v-if="order.shipped_at" class="notice success">Mercancía marcada como enviada.</p>
+        <p v-if="order.shipping?.source" class="notice success">Despacho confirmado.</p>
+        <p v-else-if="order.shipped_at" class="notice">Despacho por verificar.</p>
         <p v-if="order.paid_total !== '0.0000'" class="muted">
             Los depósitos registrados no se sobrescriben. El total no puede quedar por debajo de lo abonado.
         </p>

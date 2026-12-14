@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Business\StoreContext;
 use App\Domain\Sales\BasketService;
+use App\Domain\Sales\BasketShipping;
 use App\Domain\Sales\OperationalWeek;
 use App\Domain\Sales\OrderSettlement;
 use App\Domain\Sales\SalesService;
@@ -20,7 +21,7 @@ class BasketController extends Controller
     {
         $data = $request->validate([
             'q' => ['nullable', 'string', 'max:120'],
-            'filter' => ['nullable', 'in:all,open,without_deposit,invoiced,invoice_sent,paid,shipped,cancelled'],
+            'filter' => ['nullable', 'in:all,open,without_deposit,invoiced,invoice_sent,paid,shipped,cancelled,no_label,waiting_address,label,dispatch_pending,transit,delivered,incident'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'in:4,16,36'],
             'week' => ['nullable', 'regex:/^(current|\d{4}-\d{2}-\d{2})$/'],
@@ -53,9 +54,11 @@ class BasketController extends Controller
                 $weekRange['end_db']->format('Y-m-d H:i:s'),
             ]);
         }
+        BasketShipping::attach($query, $data['filter'] ?? 'open');
         if (! empty($data['q'])) {
             $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], trim($data['q'])).'%';
-            $query->where(fn ($q) => $q->whereRaw("c.full_name LIKE ? ESCAPE '!'", [$pattern])->orWhereRaw("c.phone LIKE ? ESCAPE '!'", [$pattern])->orWhereRaw("basket_number LIKE ? ESCAPE '!'", [$pattern]));
+            $query->where(fn ($q) => $q->whereRaw("c.full_name LIKE ? ESCAPE '!'", [$pattern])->orWhereRaw("c.phone LIKE ? ESCAPE '!'", [$pattern])->orWhereRaw("basket_number LIKE ? ESCAPE '!'", [$pattern])
+                ->orWhereRaw("parcel.tracking_code LIKE ? ESCAPE '!'", [$pattern]));
         }
         $filter = $data['filter'] ?? 'open';
         if ($filter === 'cancelled') {
@@ -69,11 +72,8 @@ class BasketController extends Controller
         if ($filter === 'without_deposit') {
             $query->whereRaw($paid.' = 0');
         }
-        if ($filter === 'paid') {
+        if (in_array($filter, ['paid', 'no_label', 'waiting_address'], true)) {
             $query->where(fn ($q) => $q->where('i.status', 'paid')->orWhere(fn ($p) => $p->whereRaw('ROUND('.$paid.',4) >= ROUND('.$net.',4)')->where(fn ($kind) => $kind->whereRaw($net.' > 0')->orWhereNotNull('i.id'))));
-        }
-        if ($filter === 'shipped') {
-            $query->whereNotNull('shipped_at');
         }
         if ($filter === 'invoiced') {
             $query->whereNotNull('i.id');
@@ -90,7 +90,9 @@ class BasketController extends Controller
             $query->orderByDesc('orders.id');
         }
         $page = $query->paginate($data['per_page'] ?? 24);
-        $sends = DB::table('invoice_deliveries')->whereIn('invoice_id', $page->getCollection()->pluck('invoice_id')->filter())->orderByDesc('created_at')->orderByDesc('id')->get()->unique('invoice_id')->keyBy('invoice_id');
+        $sends = DB::table('invoice_deliveries')->whereIn('invoice_id', $page->getCollection()->pluck('invoice_id')->filter())
+            ->orderByRaw("CASE WHEN status IN ('sent','delivered','read') THEN 0 ELSE 1 END")
+            ->orderByDesc('created_at')->orderByDesc('id')->get()->unique('invoice_id')->keyBy('invoice_id');
         $orderIds = $page->getCollection()->pluck('id')->all();
         $invoiceIds = $page->getCollection()->pluck('invoice_id')->filter()->values()->all();
         $paidAtByOrder = empty($orderIds) ? collect() : DB::table('order_payments as op')
@@ -114,7 +116,8 @@ class BasketController extends Controller
             $rawPaidAt = $paidAtByOrder->get($o->id) ?: ($o->invoice_id ? $paidAtByInvoice->get($o->invoice_id) : null);
             $paidAtIso = $rawPaidAt ? CarbonImmutable::parse((string) $rawPaidAt)->toIso8601String() : null;
 
-            return ['id' => $o->id, 'number' => $o->basket_number ?: (string) $o->id, 'created_at' => $o->created_at?->toIso8601String(), 'paid_at' => $paidAtIso, 'customer_id' => $o->customer_id, 'customer_name' => $o->live_name ?: ($o->customer_snapshot['full_name'] ?? 'Cliente'), 'phone' => $o->live_phone, 'items_count' => $o->items_count, 'quantity_count' => bcadd((string) ($o->quantity_count ?? '0'), '0', 4), 'total' => $position['net_total'], 'original_total' => $o->grand_total, 'return_credit_total' => $position['return_credit_total'], 'credit_available' => $position['credit_available'], 'deposit' => $paid, 'pending' => $o->status === 'cancelled' ? '0.0000' : $position['pending_total'], 'currency' => $o->currency, 'status' => $o->status, 'closed' => (bool) $o->closed_at, 'invoice_id' => $o->invoice_id ? (int) $o->invoice_id : null, 'invoice_generated' => (bool) $o->invoice_id, 'whatsapp_status' => $sends->get($o->invoice_id)?->status, 'paid' => $isPaid, 'shipped' => (bool) $o->shipped_at, 'version' => $o->lock_version];
+            $shipping = BasketShipping::summary($o);
+            return ['id' => $o->id, 'number' => $o->basket_number ?: (string) $o->id, 'created_at' => $o->created_at?->toIso8601String(), 'paid_at' => $paidAtIso, 'customer_id' => $o->customer_id, 'customer_name' => $o->live_name ?: ($o->customer_snapshot['full_name'] ?? 'Cliente'), 'phone' => $o->live_phone, 'items_count' => $o->items_count, 'quantity_count' => bcadd((string) ($o->quantity_count ?? '0'), '0', 4), 'total' => $position['net_total'], 'original_total' => $o->grand_total, 'return_credit_total' => $position['return_credit_total'], 'credit_available' => $position['credit_available'], 'deposit' => $paid, 'pending' => $o->status === 'cancelled' ? '0.0000' : $position['pending_total'], 'currency' => $o->currency, 'status' => $o->status, 'closed' => (bool) $o->closed_at, 'invoice_id' => $o->invoice_id ? (int) $o->invoice_id : null, 'invoice_generated' => (bool) $o->invoice_id, 'whatsapp_status' => $sends->get($o->invoice_id)?->status, 'paid' => $isPaid, 'shipped' => (bool) $shipping['source'], 'shipping' => $shipping, 'version' => $o->lock_version];
         });
 
         return response()->json(['data' => $cards, 'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'total' => $page->total(), 'per_page' => $page->perPage()]]);

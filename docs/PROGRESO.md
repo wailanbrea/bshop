@@ -1,5 +1,11 @@
 # Progreso y evidencia
 
+## 2026-12-14 · Rastreo e historial en Apartados
+
+- Tarjeta y detalle de pedido con etiqueta de producción, impresión, despacho manual o del transportista, factura, pago, seguimiento y acciones. Búsqueda por guía y filtros antes de paginar. Sin migraciones.
+- `.\.runtime\php83\php.exe artisan test --filter='BasketBoardTest|StoreTenantIsolationTest'`: testing, SQLite local `:memory:`, 12 pruebas y 301 aserciones aprobadas. La prueba antigua de abonos ahora comprueba los pedidos parciales en Apartados y únicamente pagados en Envíos.
+- `npm run build` correcto. `BSHOP_BROWSER_OFFLINE=1 npm run test:tablet -- tests/Browser/baskets.spec.ts -g 'basket tracking follows|single board keeps|drafts survive selection' --reporter=dot`: 18 aprobadas, seis perfiles simulados. Pendiente aceptación física en los dispositivos de Keyla.
+
 ## 2026-12-14 · Envíos: cola de impresión
 
 - Orden de compra de etiqueta, agrupación por día del negocio, filtros de dirección e impresión, páginas de 30 pedidos y confirmación parcial auditada. Generar el PDF no confirma impresión.

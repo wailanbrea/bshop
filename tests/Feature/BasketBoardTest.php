@@ -131,6 +131,12 @@ class BasketBoardTest extends TestCase
         $this->call('POST', $path, [], [], [], $headers, $body)->assertOk();
         $this->call('POST', $path, [], [], [], $headers, $body)->assertOk();
         $this->assertDatabaseCount('shipment_events', 1);
+        $this->getJson($this->root().'/baskets?filter=transit&q=test-tracking')->assertOk()
+            ->assertJsonPath('data.0.shipping.tracking_code', 'test-tracking-code')->assertJsonPath('data.0.shipped', true);
+        $this->getJson($this->root()."/sales/orders/$id")->assertOk()
+            ->assertJsonPath('data.shipping.source', 'carrier')->assertJsonPath('data.shipping.events.0.status', 'in_transit')
+            ->assertJsonPath('data.shipping.tracker_public_url', 'https://example.test/rastreo')
+            ->assertJsonMissingPath('data.shipping.events.0.payload');
         $this->assertNotNull(DB::table('orders')->where('id', $id)->value('shipped_at'));
         $this->getJson("$root/pending-orders?filter=shipped")->assertOk()
             ->assertJsonPath('data.0.shipping_stage', 'shipped')
@@ -209,6 +215,9 @@ class BasketBoardTest extends TestCase
         $this->postJson($this->root()."/sales/orders/$id/deliver", ['version' => 3, 'request_key' => (string) Str::uuid()])->assertOk();
         $this->postJson($this->root()."/baskets/$id/dispatch", ['version' => 4, 'request_key' => (string) Str::uuid()])->assertOk();
         $this->getJson($this->root().'/baskets?filter=shipped')->assertOk()->assertJsonCount(1, 'data');
+        $this->getJson($this->root()."/sales/orders/$id")->assertOk()
+            ->assertJsonPath('data.shipping.source', 'manual')->assertJsonPath('data.shipping.paid', false)
+            ->assertJsonPath('data.shipping.sent', false)->assertJsonPath('data.shipping.id', null);
         $this->getJson($this->root().'/baskets?filter=paid')->assertOk()->assertJsonCount(0, 'data');
         $this->assertDatabaseCount('invoices', 1);
     }
@@ -289,6 +298,8 @@ class BasketBoardTest extends TestCase
         }
         $this->getJson("$root/pending-orders?filter=without_label&queue=ready")->assertOk()
             ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ids[1])->assertJsonPath('queue_counts.waiting', 1);
+        $this->getJson($this->root().'/baskets?filter=no_label')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ids[1]);
+        $this->getJson($this->root().'/baskets?filter=waiting_address')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ids[0]);
         foreach ($ids as $index => $id) {
             $labels[] = Shipment::create([
                 'store_id' => $this->store, 'order_id' => $id, 'mode' => 'production',
@@ -305,6 +316,13 @@ class BasketBoardTest extends TestCase
         $this->getJson("$url&queue=unprinted")->assertOk()->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.id', $ids[1])->assertJsonPath('queue_counts.printed', 1);
         $this->getJson("$url&queue=printed")->assertOk()->assertJsonPath('data.0.id', $ids[0]);
+        $this->getJson($this->root().'/baskets?filter=dispatch_pending')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $ids[0])->assertJsonPath('data.0.shipped', false);
+        $this->getJson($this->root().'/baskets?filter=label')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ids[1]);
+        $labels[0]->applyTracker(['status' => 'delivered']);
+        $labels[1]->applyTracker(['status' => 'failure']);
+        $this->getJson($this->root().'/baskets?filter=delivered')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ids[0]);
+        $this->getJson($this->root().'/baskets?filter=incident')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ids[1]);
         $this->assertDatabaseHas('audit_logs', ['event' => 'shipping.label.printed', 'entity_id' => $labels[0]->id]);
     }
 
@@ -370,14 +388,16 @@ class BasketBoardTest extends TestCase
         $this->edit($id, 0, '1')->assertOk();
         $shipping = $this->root().'/shipping/pending-orders?filter=without_label';
         $order = $this->root()."/sales/orders/$id";
-        $this->getJson($shipping)->assertOk()->assertJsonPath('data.0.paid', false)
-            ->assertJsonPath('data.0.paid_total', '0.0000')->assertJsonPath('data.0.pending_total', '25.0000');
+        $this->getJson($shipping)->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson($this->root().'/baskets?filter=all')->assertOk()->assertJsonPath('data.0.paid', false)
+            ->assertJsonPath('data.0.deposit', '0.0000')->assertJsonPath('data.0.pending', '25.0000');
 
         $this->postJson("$order/payment", ['version' => 1, 'request_key' => (string) Str::uuid(), 'amount' => '10', 'payment_method' => 'cash'])->assertOk();
         $this->postJson("$order/invoice", ['version' => 2, 'request_key' => (string) Str::uuid()])->assertOk();
-        $this->getJson($shipping)->assertOk()->assertJsonPath('data.0.paid', false)
+        $this->getJson($shipping)->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson($this->root().'/baskets?filter=all')->assertOk()->assertJsonPath('data.0.paid', false)
             ->assertJsonPath('data.0.closed', true)->assertJsonPath('data.0.invoice_generated', true)
-            ->assertJsonPath('data.0.paid_total', '10.0000')->assertJsonPath('data.0.pending_total', '15.0000');
+            ->assertJsonPath('data.0.deposit', '10.0000')->assertJsonPath('data.0.pending', '15.0000');
 
         $this->postJson("$order/payment", ['version' => 3, 'request_key' => (string) Str::uuid(), 'amount' => '15', 'payment_method' => 'cash'])->assertOk();
         $this->getJson($shipping)->assertOk()->assertJsonPath('data.0.paid', true)
@@ -386,8 +406,7 @@ class BasketBoardTest extends TestCase
         $newer = $this->basket(Customer::factory()->create(['store_id' => $this->store]));
         $this->edit($newer, 0, '1')->assertOk();
         $this->postJson($this->root()."/sales/orders/$newer/payment", ['version' => 1, 'request_key' => (string) Str::uuid(), 'amount' => '5', 'payment_method' => 'cash'])->assertOk();
-        $this->getJson($shipping)->assertOk()->assertJsonPath('data.0.id', $id)->assertJsonPath('data.1.id', $newer);
-        $this->getJson($shipping.'&payment=paid')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $id);
-        $this->getJson($shipping.'&payment=pending')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $newer);
+        $this->getJson($shipping)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $id);
+        $this->getJson($order)->assertOk()->assertJsonPath('data.shipping.paid', true)->assertJsonPath('data.shipping.id', null);
     }
 }

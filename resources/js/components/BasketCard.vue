@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { BasketCardData } from '../baskets';
+import { shippingState } from '../basketShipping';
 import { amount } from '../catalog';
 import { quantity } from '../inventory';
 withDefaults(defineProps<{ basket: BasketCardData; selected: boolean; disabled: boolean; showSelectionMark?: boolean }>(), { showSelectionMark: true });
@@ -49,13 +50,24 @@ function shortOpenedAt(iso?: string | null): string {
             ><template v-else
                 ><span v-if="!basket.closed">Abierto</span><span v-if="basket.invoice_generated">Factura generada</span
                 ><span v-if="['sent', 'delivered', 'read'].includes(basket.whatsapp_status || '')">Factura enviada</span
-                ><span v-if="basket.paid">Pagado{{ shortOpenedAt(basket.paid_at) ? ` · ${shortOpenedAt(basket.paid_at)}` : '' }}</span><span v-if="basket.shipped">Enviado</span></template
-            >
+                ><span v-if="basket.paid">Pagado{{ shortOpenedAt(basket.paid_at) ? ` · ${shortOpenedAt(basket.paid_at)}` : '' }}</span>
+                <template v-if="basket.shipping && (basket.paid || basket.shipping.id || basket.shipped || basket.shipping.unverified)">
+                    <span v-if="basket.shipping.id">{{ basket.shipping.printed_at ? 'Etiqueta impresa' : 'Etiqueta creada' }}</span>
+                    <span class="parcel-state" :class="{issue: shippingState(basket.shipping).startsWith('Incidencia')}">{{ shippingState(basket.shipping) }}</span>
+                </template>
+                <span v-else-if="basket.shipped">Enviado</span>
+            </template>
         </div>
+        <small v-if="basket.shipping?.tracking_code && basket.status !== 'cancelled'" class="parcel-code">
+            {{ basket.shipping.carrier || 'Rastreo' }} · {{ basket.shipping.tracking_code }}
+        </small>
         <span v-if="selected && showSelectionMark" class="basket-selection" aria-hidden="true">✓</span>
     </button>
 </template>
 <style scoped>
+.parcel-code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.basket-card .basket-flags .parcel-state { background: #e6efff; color: #174286; }
+.basket-card .basket-flags .parcel-state.issue { background: #ffe4e7; color: #90172a; }
 .basket-card-top-row {
     display: flex;
     align-items: center;

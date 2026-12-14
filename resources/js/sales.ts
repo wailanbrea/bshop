@@ -9,6 +9,7 @@ export interface SalesProduct { id: number; name: string; category_id: number | 
 export interface CartLine { variant_id: number; product_id: number; name: string; sku: string; quantity: string; price: string; available: string | null; attributes: { name: string; value: string }[]; image: string | null }
 export interface SalesQuote { currency: string; subtotal: string; discount_total: string; tax_total: string; shipping_total: string; grand_total: string; quote_hash: string }
 export interface SavedOrder {
+    shipping?: import('./basketShipping').BasketHistory;
     reservation_expires_at?: string | null; reservation_expired?: boolean;
     return_pending?: boolean;
     original_total?:string;net_total?:string;return_credit_total?:string;gross_received?:string;refunded_total?:string;credit_available?:string;

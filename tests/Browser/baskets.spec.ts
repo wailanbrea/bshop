@@ -15,6 +15,11 @@ const test=base.extend<{board:{orders:SavedOrder[];writes:any[];lost:boolean;con
         await page.route('**/api/v1/business/integrations/whatsapp',r=>r.fulfill({json:{data:{enabled:false,ready:false,reason:'WhatsApp está desactivado; es opcional.',phone_number_id:'',template:'',language:'es',graph_version:'v23.0',body_fields:['customer_name','invoice_number','total'],has_access_token:false,has_app_secret:false,has_verify_token:false,webhook_url:'https://example.test/webhooks/whatsapp'}}}));
         await page.route('**/api/v1/business/stores/**',async route=>{
             const url=new URL(route.request().url()),path=url.pathname.replace(/^\/api\/v1\/business\/stores\/\d+/,''),method=route.request().method();
+            if (path === '/baskets/dashboard') return route.fulfill({json: {data: {
+                period: {week_key: '2026-12-14', from: '2026-12-14', to: '2026-12-20', is_current_week: true},
+                summary: {total_packages: 2, paid_packages: 0, invoiced_packages: 0, shipped_packages: 0, total_amount: '50', currency: 'USD'},
+                daily: [], weekly_trend: [],
+            }}});
             if(path==='/baskets'&&method==='GET'){let orders=state.orders;const f=url.searchParams.get('filter')||'open',q=(url.searchParams.get('q')||'').toLowerCase();if(f==='open')orders=orders.filter(o=>!o.closed_at&&o.status!=='cancelled');if(f==='without_deposit')orders=orders.filter(o=>o.paid_total==='0.0000');if(f==='invoice_sent')orders=orders.filter(o=>['sent','delivered','read'].includes(o.whatsapp_delivery?.status||''));if(f==='paid')orders=orders.filter(o=>o.pending_total==='0.0000');if(f==='shipped')orders=orders.filter(o=>o.shipped_at);orders=orders.filter(o=>!q||o.customer_snapshot.full_name.toLowerCase().includes(q)||o.basket_number?.includes(q));return route.fulfill({json:{data:orders.map(o=>({id:o.id,number:o.basket_number,customer_name:o.customer_live?.full_name||o.customer_snapshot.full_name,phone:o.customer_snapshot.phone,items_count:o.items.length,total:o.grand_total,deposit:o.paid_total,pending:o.pending_total,currency:'USD',status:o.status,closed:!!o.closed_at,paid:o.pending_total==='0.0000',invoice_generated:!!o.invoice,whatsapp_status:o.whatsapp_delivery?.status,shipped:!!o.shipped_at,version:o.lock_version})),meta:{current_page:1,last_page:1,total:orders.length}}});}
             if(/^\/sales\/orders\/\d+$/.test(path))return route.fulfill({json:{data:state.orders.find(o=>o.id===Number(path.split('/').pop()))}});
             if(path.includes('/baskets/requests/'))return replies.has(path.split('/').pop()!)?route.fulfill({json:{data:{order:replies.get(path.split('/').pop()!),replay:true}}}):route.fulfill({status:404,json:{message:'Sin confirmar'}});
@@ -301,6 +306,47 @@ test('shipping cards and selected details keep print and dispatch states consist
     if (await page.getByRole('button', {name: '← Pedidos'}).isVisible()) await page.getByRole('button', {name: '← Pedidos'}).click();
     await page.getByRole('button', {name: /Todos \(/}).first().click();
     for (const number of ['1', '2', '3']) await expect(page.getByRole('button', {name: new RegExp(`#${number}.*Cliente QA`)})).toBeVisible();
+});
+
+test('basket tracking follows the selected order and distinguishes dispatch from billing', async ({page, board: state}) => {
+    const at = '2026-12-14T13:00:00Z';
+    const first = state.orders[0];
+    first.paid_total = first.grand_total;
+    first.pending_total = '0.0000';
+    first.invoice = {id: 77, invoice_number: 'QA77', status: 'paid', currency: 'USD'};
+    first.shipping = {
+        id: 100, carrier: 'USPS', service: 'Ground', tracking_code: '9400111899223856921234',
+        tracking_status: 'pre_transit', source: null, unverified: false, address_ready: true,
+        printed_at: at, purchased_at: at, paid: true, paid_at: at, issued_at: at, sent: true, sent_at: at,
+        label_url: 'https://example.test/label.pdf', tracker_public_url: 'https://example.test/track', events: [],
+    };
+    await board(page);
+    const card = page.getByRole('button', {name: 'Seleccionar apartado 1 de María Demo'});
+    await card.click();
+    const panel = page.getByRole('region', {name: 'Historial del pedido'});
+    await expect(card).toContainText('Pendiente de despacho');
+    await expect(panel).toContainText('Factura enviada por WhatsApp');
+    await expect(panel).toContainText('Impresión confirmada');
+    await expect(panel).not.toContainText('Despacho confirmado');
+    await expect(panel.getByRole('link', {name: 'Ver seguimiento'})).toHaveAttribute('href', 'https://example.test/track');
+    await expect(panel.getByRole('link', {name: 'Compartir por WhatsApp'})).toHaveAttribute('href', /9400111899223856921234/);
+    await expect(panel.getByRole('link', {name: 'Reimprimir etiqueta'})).toBeVisible();
+    await panel.getByRole('link', {name: 'Reimprimir etiqueta'}).evaluate(link => {
+        link.addEventListener('click', event => event.preventDefault(), {once: true});
+        (link as HTMLElement).click();
+    });
+    await page.getByRole('button', {name: 'No se imprimió'}).click();
+    await expect(panel).toContainText('Pendiente de despacho');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByRole('button', {name: 'Seleccionar apartado 2 de Ana Demo'}).click();
+    await expect(panel).toHaveCount(0);
+    first.shipping.source = 'carrier';
+    first.shipping.tracking_status = 'delivered';
+    first.shipping.events = [{status: 'delivered', at}];
+    await card.click();
+    await expect(panel).toContainText('Despacho confirmado por transportista');
+    await expect(card).toContainText('Entregado');
+    expect(state.writes).toHaveLength(0);
 });
 
 test('shipping queue confirms only printed labels from the PDF', async ({page, board: _state}) => {
