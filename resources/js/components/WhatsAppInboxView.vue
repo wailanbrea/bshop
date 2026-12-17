@@ -259,13 +259,33 @@ function formatDateTime(iso: string): string {
     return d.toLocaleString('es', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
+const META_ERROR_HINTS: Record<string, string> = {
+    '131026': 'Número sin WhatsApp o no aceptó términos',
+    '131049': 'Bloqueo de Meta por límite de mensajes/Marketing',
+    '131047': 'Pasaron más de 24 h sin mensaje del cliente',
+    '131021': 'No puedes enviarte mensajes a tu propio número',
+    '131042': 'Problema con el método de pago en Meta',
+    '131050': 'El cliente detuvo o bloqueó mensajes',
+    '131031': 'Cuenta de WhatsApp Business restringida en Meta',
+    '130472': 'Número en experimento de Meta',
+    '132000': 'Faltan parámetros en la plantilla de Meta',
+    '132001': 'Plantilla no aprobada o idioma distinto en Meta',
+    '132015': 'Plantilla pausada por calidad en Meta',
+    '131000': 'Error temporal del servidor de Meta',
+};
+
 function statusTicks(m: ChatMessage): string {
     if (m.is_internal) return 'Solo equipo';
     if (m.direction !== 'outbound') return '';
     if (m.status === 'read') return '✓✓ Leído';
     if (m.status === 'delivered') return '✓✓ Entregado';
     if (m.status === 'sent') return '✓ Enviado';
-    if (m.status === 'failed') return '⚠ Falló';
+    if (m.status === 'failed') {
+        const code = (m.error_code || '').trim();
+        if (!code || code === 'delivery_failed') return '⚠ Falló';
+        const hint = META_ERROR_HINTS[code];
+        return hint ? `⚠ Falló (#${code} · ${hint})` : `⚠ Falló (#${code})`;
+    }
     return '…';
 }
 
