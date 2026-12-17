@@ -3,6 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="robots" content="noindex, nofollow, noarchive">
     <title>Catálogo · {{ $store->name }}</title>
     <meta property="og:title" content="Catálogo disponible · {{ $store->name }}">
     <meta property="og:description" content="Explora nuestras prendas disponibles con fotos, precios y stock en vivo. Toca cualquier prenda para apartarla al instante por WhatsApp.">

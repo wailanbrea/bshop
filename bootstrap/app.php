@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureActiveUser;
+use App\Http\Middleware\NoIndexResponse;
 use App\Http\Middleware\ResolveStore;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -16,8 +17,9 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->trustProxies(headers: Request::HEADER_X_FORWARDED_PROTO | Request::HEADER_X_FORWARDED_FOR);
+        $middleware->append(NoIndexResponse::class);
         $middleware->statefulApi();
-        $middleware->validateCsrfTokens(except: ['webhooks/whatsapp', 'webhooks/easypost']);
+        $middleware->validateCsrfTokens(except: ['webhooks/whatsapp', 'webhooks/easypost', 'webhooks/plaid']);
         $middleware->alias([
             'auth.session' => AuthenticateSession::class,
             'active' => EnsureActiveUser::class,
