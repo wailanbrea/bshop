@@ -150,6 +150,11 @@ class BasketController extends Controller
         return response()->json(['data' => $service->dispatch($context, (int) $request->route('order'), $request->all(), $request->user())]);
     }
 
+    public function moveToCurrentWeek(Request $request, StoreContext $context, BasketService $service)
+    {
+        return response()->json(['data' => $service->moveToCurrentWeek($context, (int) $request->route('order'), $request->all(), $request->user())]);
+    }
+
     public function dashboard(Request $request, StoreContext $context)
     {
         $data = $request->validate([

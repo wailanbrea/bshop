@@ -118,6 +118,7 @@ const bulkActions = computed(() => [
         { value: 'deliver', label: 'Registrar entrega física' },
         { value: 'dispatch', label: 'Marcar enviado' },
         { value: 'reopen', label: 'Reabrir apartado' },
+        { value: 'move_current_week', label: 'Mover a semana actual' },
     ] : []),
     ...(props.permissions.includes('sales.cancel') ? [{ value: 'cancel', label: 'Cancelar apartado' }] : []),
 ]);
@@ -219,7 +220,11 @@ async function applyBulk() {
                 }
                 continue;
             }
-            const path = action === 'dispatch' ? `baskets/${item.id}/dispatch` : `sales/orders/${item.id}/${action}`;
+            const path = action === 'dispatch'
+                ? `baskets/${item.id}/dispatch`
+                : action === 'move_current_week'
+                  ? `baskets/${item.id}/move-current-week`
+                  : `sales/orders/${item.id}/${action}`;
             try {
                 await api.post(`${storeRoot}/${path}`, { request_key: crypto.randomUUID(), version: item.version });
                 delete bulkItems.value[item.id];
@@ -645,7 +650,20 @@ async function confirm() {
         });
         return;
     }
-    const action = kind === 'close' ? 'invoice' : kind;
+        if (kind === 'move_current_week') {
+            const ok = await commit({
+                path: `${root.value}/baskets/${id}/move-current-week`,
+                namespace: 'baskets',
+                operation: 'move_current_week',
+                target: id,
+                payload: { request_key: key, version: selected.value.lock_version },
+            });
+            if (ok) {
+                notice.value = 'Apartado movido a la semana actual con su nuevo número.';
+            }
+            return;
+        }
+        const action = kind === 'close' ? 'invoice' : kind;
     const path =
         kind === 'dispatch' ? `${root.value}/baskets/${id}/dispatch` : `${root.value}/sales/orders/${id}/${action}`;
     const data = {
@@ -1013,6 +1031,7 @@ onUnmounted(() => {
                     cancel: 'Cancelar apartado',
                     deliver: 'Registrar entrega',
                     dispatch: 'Marcar mercancía enviada',
+                    move_current_week: 'Mover apartado a semana actual',
                     bulk: 'Cambiar estado de apartados',
                 } as Record<string, string>
             )[modal] || 'Confirmar'
@@ -1042,6 +1061,7 @@ onUnmounted(() => {
                 <p v-if="bulkAction === 'dispatch'">Confirma que los paquetes seleccionados ya fueron despachados.</p>
                 <p v-if="bulkAction === 'cancel'">Se liberará el inventario de los apartados que se puedan cancelar.</p>
                 <p v-if="bulkAction === 'invoice'">Se generarán las facturas sin enviarlas por WhatsApp.</p>
+                <p v-if="bulkAction === 'move_current_week'">Los apartados seleccionados pasarán a la <strong>semana actual</strong> con el siguiente número libre, conservando todos sus productos y abonos registrados.</p>
             </template>
             <fieldset class="form-fields" :disabled="busy || !!pending">
                 <template v-if="modal === 'customer'"
@@ -1086,6 +1106,7 @@ onUnmounted(() => {
                 </p>
                 <p v-if="modal === 'deliver'">Se entregará todo lo reservado pendiente, sin descontarlo dos veces.</p>
                 <p v-if="modal === 'dispatch'">Confirma que la mercancía ya fue enviada o entregada a la clienta.</p>
+                <p v-if="modal === 'move_current_week'">Este apartado pasará a la <strong>semana actual</strong> con el siguiente número libre, conservando sus productos y los abonos que ya registró la clienta.</p>
                 <template v-if="modal === 'reopen'">
                     <p>
                         Este pedido saldrá de <strong>Facturados</strong> y volverá a <strong>Apartados</strong> para

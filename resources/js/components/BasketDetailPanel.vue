@@ -200,6 +200,15 @@ onUnmounted(() => {
                 >
                     Cambiar #</button
                 ><button
+                    v-if="permissions.includes('sales.create') && order.status !== 'cancelled' && !order.shipped_at"
+                    type="button"
+                    class="button secondary"
+                    :disabled="busy || dirty"
+                    title="Pasa este apartado de una semana anterior a la semana actual para facturarlo el próximo jueves."
+                    @click="emit('action', 'move_current_week')"
+                >
+                    Mover a semana actual</button
+                ><button
                     type="button"
                     class="button danger"
                     :disabled="

@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\V1\OrderRequestLinkController;
 use App\Http\Controllers\Api\V1\OrderViewLinkController;
 use App\Http\Controllers\Api\V1\PaymentMethodSettingsController;
 use App\Http\Controllers\Api\V1\PaymentReversalController;
+use App\Http\Controllers\Api\V1\PlaidBankingController;
 use App\Http\Controllers\Api\V1\ProductBuyersController;
 use App\Http\Controllers\Api\V1\ReceivablesController;
 use App\Http\Controllers\Api\V1\ReservationSettingsController;
@@ -208,6 +209,16 @@ Route::middleware(['auth:sanctum', 'active', 'auth.session'])->group(function ()
                 Route::post('scan-forms', [ShippingScanFormController::class, 'create'])->middleware('can:sales.create');
                 Route::post('scan-forms/{scanForm}/refresh', [ShippingScanFormController::class, 'refresh'])->whereNumber('scanForm')->middleware('can:sales.view');
             });
+            Route::prefix('banking/plaid')->group(function () {
+                Route::get('overview', [PlaidBankingController::class, 'overview'])->middleware('can:sales.view');
+                Route::patch('settings', [PlaidBankingController::class, 'updateSettings'])->middleware('can:business.manage');
+                Route::post('link-token', [PlaidBankingController::class, 'createLinkToken'])->middleware('can:business.manage');
+                Route::post('exchange', [PlaidBankingController::class, 'exchangePublicToken'])->middleware('can:business.manage');
+                Route::patch('accounts/{account}', [PlaidBankingController::class, 'toggleAccount'])->whereNumber('account')->middleware('can:business.manage');
+                Route::post('items/{item}/sync', [PlaidBankingController::class, 'syncItem'])->whereNumber('item')->middleware('can:sales.view');
+                Route::delete('items/{item}', [PlaidBankingController::class, 'disconnectItem'])->whereNumber('item')->middleware('can:business.manage');
+                Route::get('transactions', [PlaidBankingController::class, 'transactions'])->middleware('can:sales.view');
+            });
             Route::post('invoices/{invoice}/whatsapp', [WhatsAppInvoiceController::class, 'send'])->whereNumber('invoice')->middleware(['can:invoices.view', 'can:sales.create', 'throttle:60,1']);
             Route::get('whatsapp/automations', [WhatsAppAutomationController::class, 'show'])->middleware('can:sales.view');
             Route::patch('whatsapp/automations', [WhatsAppAutomationController::class, 'update'])->middleware('can:business.manage');
@@ -252,6 +263,7 @@ Route::middleware(['auth:sanctum', 'active', 'auth.session'])->group(function ()
                 Route::patch('baskets/{order}', [BasketController::class, 'save'])->whereNumber('order');
                 Route::post('baskets/{order}/number', [BasketController::class, 'number'])->whereNumber('order');
                 Route::post('baskets/{order}/dispatch', [BasketController::class, 'dispatch'])->whereNumber('order');
+                Route::post('baskets/{order}/move-current-week', [BasketController::class, 'moveToCurrentWeek'])->whereNumber('order');
             });
             Route::get('customers/{customer}', [CustomerController::class, 'show'])->whereNumber('customer')->middleware('can:customers.view');
             Route::patch('customers/{customer}/status', [CustomerController::class, 'status'])->whereNumber('customer')->middleware('can:customers.manage');

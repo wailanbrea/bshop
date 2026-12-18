@@ -255,4 +255,44 @@ final class BasketService
             return ['order' => $this->sales->present($order)];
         });
     }
+
+    public function moveToCurrentWeek(StoreContext $context, int $id, array $input, User $actor): array
+    {
+        $data = Validator::make($input, ['request_key' => ['required', 'uuid'], 'version' => ['required', 'integer', 'min:0']])->validate();
+
+        return $this->once->run('baskets.move_current_week', $data['request_key'], [$actor->id, $context->store()->id, $id], $data, fn () => $this->sales->authorize($context, $actor), function () use ($context, $id, $data, $actor) {
+            Store::whereKey($context->store()->id)->lockForUpdate()->firstOrFail();
+            $order = SalesOrder::where('store_id', $context->store()->id)->lockForUpdate()->findOrFail($id);
+            abort_if($order->order_kind !== 'reservation', 409, 'Solo los apartados pueden moverse de semana.');
+            abort_if($order->status === 'cancelled', 409, 'No se puede mover un apartado cancelado.');
+            abort_if($order->shipped_at !== null, 409, 'Este apartado ya fue enviado.');
+            abort_if($order->lock_version !== (int) $data['version'], 409, 'El apartado cambió. Actualiza.');
+
+            $currentWeek = OperationalWeek::current();
+            $alreadyInCurrentWeek = $order->basket_week_key === $currentWeek['week_key']
+                && $order->created_at !== null
+                && $order->created_at->gte($currentWeek['start_db']);
+            abort_if($alreadyInCurrentWeek, 409, 'Este apartado ya pertenece a la semana actual.');
+
+            $before = [
+                'week_key' => $order->basket_week_key,
+                'number' => $order->basket_number,
+                'created_at' => $order->created_at?->toIso8601String(),
+            ];
+
+            $order->basket_week_key = $currentWeek['week_key'];
+            $order->basket_number = null;
+            $order->created_at = now();
+            $order->lock_version++;
+            $this->sales->assignNumber($order);
+
+            $this->audit->record('basket.moved_to_current_week', $order, before: $before, after: [
+                'week_key' => $order->basket_week_key,
+                'number' => $order->basket_number,
+                'created_at' => $order->created_at?->toIso8601String(),
+            ], actor: $actor);
+
+            return ['order' => $this->sales->present($order)];
+        });
+    }
 }
