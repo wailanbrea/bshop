@@ -81,6 +81,7 @@ class PublicCatalogController extends Controller
             $variantsList = [];
             $totalAvail = 0.0;
             $minPrice = null;
+            $maxPrice = null;
             foreach ($p->variants as $v) {
                 $avail = $p->track_stock ? ($stockByVariant[$v->id] ?? 0.0) : 999.0;
                 $totalAvail += $avail;
@@ -88,12 +89,16 @@ class PublicCatalogController extends Controller
                 if ($minPrice === null || $priceFloat < $minPrice) {
                     $minPrice = $priceFloat;
                 }
+                if ($maxPrice === null || $priceFloat > $maxPrice) {
+                    $maxPrice = $priceFloat;
+                }
                 $label = $v->attributeValues->map(fn ($av) => trim((string) $av->value))->filter()->implode(' / ');
                 $variantsList[] = [
                     'id' => $v->id,
                     'sku' => $v->sku,
                     'label' => $label,
                     'price' => number_format($priceFloat, 2, '.', ','),
+                    'price_num' => round($priceFloat, 2),
                     'available' => $p->track_stock ? (int) floor($avail) : null,
                     'in_stock' => ! $p->track_stock || $avail >= 1,
                 ];
@@ -113,6 +118,9 @@ class PublicCatalogController extends Controller
                 'description' => $p->description,
                 'category' => $catName,
                 'price' => number_format($minPrice, 2, '.', ','),
+                'price_num' => round($minPrice, 2),
+                'max_price' => number_format($maxPrice, 2, '.', ','),
+                'max_price_num' => round($maxPrice, 2),
                 'track_stock' => (bool) $p->track_stock,
                 'available' => $p->track_stock ? (int) floor($totalAvail) : null,
                 'in_stock' => ! $p->track_stock || $totalAvail >= 1,
