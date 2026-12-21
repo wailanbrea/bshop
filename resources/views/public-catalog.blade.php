@@ -404,99 +404,273 @@
 
         .empty { text-align: center; padding: 48px 16px; color: var(--muted); font-size: 0.95rem; }
 
-        /* Size Picker Modal */
+        /* Size Picker Modal — Aleixa Large 2-Column Design */
+        body.modal-open { overflow: hidden; }
         .modal-backdrop {
             position: fixed;
             inset: 0;
             z-index: 60;
-            background: rgba(34, 25, 17, 0.52);
-            backdrop-filter: blur(4px);
+            background: rgba(24, 18, 12, 0.62);
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
             display: none;
             align-items: center;
             justify-content: center;
-            padding: 16px;
+            padding: 20px;
         }
         .modal-backdrop.open { display: flex; }
         .size-modal {
-            width: min(440px, 100%);
-            max-height: calc(100dvh - 32px);
-            overflow-y: auto;
-            background: #fff;
-            border: 1px solid var(--border);
-            border-radius: 22px;
-            box-shadow: 0 24px 60px rgba(34, 25, 17, 0.25);
-            overflow-x: hidden;
-        }
-        .size-modal-top {
-            display: flex;
-            gap: 12px;
-            padding: 16px 16px 12px;
-            border-bottom: 1px solid var(--border);
             position: relative;
+            width: min(980px, 100%);
+            max-height: calc(100dvh - 40px);
+            background: #fff;
+            border-radius: 26px;
+            box-shadow: 0 32px 80px rgba(18, 12, 6, 0.38);
+            display: grid;
+            grid-template-columns: minmax(0, 1.35fr) minmax(330px, 1fr);
+            overflow: hidden;
         }
-        .size-modal-thumb {
-            width: 82px;
-            height: 98px;
-            border-radius: 12px;
-            object-fit: cover;
-            background: #f5efe6;
-            flex-shrink: 0;
-        }
-        .size-modal-info { flex: 1; min-width: 0; padding-right: 28px; display: flex; flex-direction: column; gap: 4px; }
-        .size-modal-info h3 { margin: 0; font-size: 1rem; line-height: 1.25; }
-        .size-modal-price { font-size: 1.15rem; font-weight: 800; color: var(--gold); white-space: nowrap; font-variant-numeric: tabular-nums; }
         .modal-close {
             position: absolute;
-            top: 12px;
-            right: 12px;
-            width: 32px;
-            height: 32px;
+            top: 18px;
+            right: 18px;
+            z-index: 10;
+            width: 38px;
+            height: 38px;
             border-radius: 50%;
-            border: 1px solid var(--border);
-            background: #fff;
-            color: var(--muted);
-            font-size: 1.2rem;
+            border: 0;
+            background: #2f251b;
+            color: #fff;
+            font-size: 1.35rem;
             line-height: 1;
+            display: grid;
+            place-items: center;
             cursor: pointer;
+            box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+            transition: transform 0.14s ease, background 0.14s ease;
         }
-        .size-modal-body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
-        .size-label { font-size: 0.76rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-        .size-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+        .modal-close:hover { background: #140e09; transform: scale(1.05); }
+
+        .size-modal-media {
+            background: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 36px 28px;
+            min-height: 460px;
+            overflow: hidden;
+        }
+        .size-modal-photo {
+            width: 100%;
+            height: 100%;
+            max-height: 540px;
+            object-fit: contain;
+            display: block;
+            border-radius: 14px;
+        }
+        .size-modal-placeholder {
+            width: 100%;
+            min-height: 280px;
+            display: grid;
+            place-items: center;
+            background: #f8f4ed;
+            border-radius: 18px;
+            font-size: 4rem;
+            font-weight: 800;
+            color: var(--gold);
+        }
+
+        .size-modal-panel {
+            background: #fcf9f3;
+            border-left: 1px solid #f0e8db;
+            padding: 36px 32px 30px;
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+            overflow-y: auto;
+            max-height: calc(100dvh - 40px);
+        }
+        .size-modal-head { display: flex; flex-direction: column; gap: 6px; padding-right: 36px; }
+        .size-modal-eyebrow {
+            font-size: 0.72rem;
+            font-weight: 800;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: #9b7a3f;
+        }
+        .size-modal-head h3 {
+            margin: 0;
+            font-size: clamp(1.32rem, 2.2vw, 1.72rem);
+            line-height: 1.2;
+            font-weight: 800;
+            color: #1c1510;
+            letter-spacing: -0.015em;
+        }
+        .size-modal-price {
+            font-size: clamp(1.6rem, 2.6vw, 2rem);
+            font-weight: 800;
+            color: #c79c49;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+            line-height: 1.1;
+            margin-top: 2px;
+        }
+        .size-label {
+            font-size: 0.72rem;
+            font-weight: 800;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: #8c6a2c;
+            margin-bottom: 10px;
+        }
+        .size-grid { display: flex; flex-wrap: wrap; gap: 9px; }
         .size-opt {
-            border: 1.5px solid var(--border);
-            background: #fbf8f3;
-            color: var(--text);
-            padding: 10px 16px;
-            border-radius: 12px;
-            font-size: 0.86rem;
+            border: 1px solid #dfd3c0;
+            background: #ffffff;
+            color: #2b2118;
+            padding: 9px 18px;
+            min-height: 40px;
+            border-radius: 999px;
+            font-size: 0.85rem;
             font-weight: 700;
             cursor: pointer;
             transition: all 0.14s ease;
+        }
+        .size-opt:hover:not(:disabled):not(.active) {
+            border-color: var(--gold);
+            background: #fffaf0;
         }
         .size-opt.active {
             background: var(--dark);
             border-color: var(--dark);
             color: #fff;
+            box-shadow: 0 4px 12px rgba(35, 24, 15, 0.22);
         }
         .size-opt:disabled {
             opacity: 0.38;
             text-decoration: line-through;
             cursor: not-allowed;
         }
+
+        .modal-specs {
+            border-top: 1px solid #ece3d4;
+            display: flex;
+            flex-direction: column;
+        }
+        .modal-spec-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 10px 0;
+            border-bottom: 1px solid #ece3d4;
+            font-size: 0.88rem;
+        }
+        .modal-spec-row .spec-k { color: #7a6b5c; font-weight: 500; }
+        .modal-spec-row .spec-v { color: #1f1711; font-weight: 700; text-align: right; }
+
         .btn-modal-add {
             width: 100%;
+            min-height: 52px;
             border: 0;
-            background: var(--dark);
-            color: #fff;
+            background: linear-gradient(90deg, #9f7529 0%, #c8a24e 48%, #ebd59c 100%);
+            color: #23180f;
             border-radius: 999px;
-            padding: 13px 18px;
-            font-size: 0.84rem;
+            padding: 14px 22px;
+            font-size: 0.88rem;
             font-weight: 800;
-            letter-spacing: 0.05em;
+            letter-spacing: 0.08em;
             text-transform: uppercase;
             cursor: pointer;
+            box-shadow: 0 10px 24px rgba(159, 117, 41, 0.26);
+            transition: transform 0.14s ease, filter 0.14s ease;
+            margin-top: auto;
         }
-        .btn-modal-add:disabled { opacity: 0.45; cursor: not-allowed; }
+        .btn-modal-add:hover:not(:disabled) { filter: brightness(1.03); transform: translateY(-1px); }
+        .btn-modal-add:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+            background: #ddd3c3;
+            color: #6b5e50;
+            box-shadow: none;
+        }
+        .modal-in-cart-hint {
+            font-size: 0.78rem;
+            font-weight: 700;
+            color: #15803d;
+            text-align: center;
+            margin: -6px 0 0;
+        }
+
+        /* Mobile Bottom-Sheet Modal & Responsive Polish */
+        @media (max-width: 780px) {
+            .modal-backdrop {
+                align-items: flex-end;
+                padding: 0;
+            }
+            .size-modal {
+                width: 100%;
+                max-height: 92dvh;
+                border-radius: 24px 24px 0 0;
+                grid-template-columns: minmax(0, 1fr);
+                overflow-y: auto;
+                -webkit-overflow-scrolling: touch;
+            }
+            .modal-close {
+                position: absolute;
+                top: 12px;
+                right: 12px;
+                width: 40px;
+                height: 40px;
+            }
+            .size-modal-media {
+                min-height: 210px;
+                max-height: 36dvh;
+                padding: 20px 24px 14px;
+            }
+            .size-modal-photo { max-height: 30dvh; }
+            .size-modal-placeholder { min-height: 170px; font-size: 2.8rem; }
+            .size-modal-panel {
+                border-left: 0;
+                border-top: 1px solid #f0e8db;
+                padding: 18px 18px calc(22px + env(safe-area-inset-bottom));
+                max-height: none;
+                overflow-y: visible;
+                gap: 14px;
+            }
+            .size-modal-head { padding-right: 0; }
+            .size-modal-price { font-size: 1.55rem; }
+            .size-opt { min-height: 44px; padding: 10px 18px; font-size: 0.9rem; }
+            .modal-spec-row { padding: 8px 0; font-size: 0.85rem; }
+            .btn-modal-add { min-height: 52px; font-size: 0.9rem; }
+        }
+        @media (max-width: 520px) {
+            body { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+            .topbar { padding: 10px 12px; }
+            .brand img, .brand-mark { width: 36px; height: 36px; }
+            .brand h1 { font-size: 0.96rem; }
+            .btn-cart-top { min-height: 40px; padding: 8px 12px; font-size: 0.8rem; }
+            .wrap { padding: 12px 10px 26px; }
+            .search-row input { font-size: 16px; padding: 11px 12px; }
+            .toggle-stock { width: 100%; justify-content: center; padding: 10px 12px; }
+            .chip { padding: 8px 14px; font-size: 0.82rem; }
+            .grid { gap: 10px; }
+            .card { border-radius: 15px; }
+            .card-body { padding: 10px 10px 12px; gap: 5px; }
+            .card-title { font-size: 0.86rem; }
+            .sizes-pill { font-size: 0.68rem; padding: 3px 7px; }
+            .card-price { font-size: 0.94rem; white-space: normal; }
+            .btn-card { min-height: 40px; padding: 9px 8px; font-size: 0.69rem; letter-spacing: 0.03em; }
+            .pastel-panel { padding: 15px; border-radius: 16px; }
+            .field input, .field textarea { font-size: 16px; }
+            .cart-bar {
+                left: 10px;
+                right: 10px;
+                bottom: calc(10px + env(safe-area-inset-bottom));
+                padding: 9px 10px 9px 16px;
+            }
+            .btn-bar-open { padding: 10px 14px; }
+        }
 
         /* Dedicated Cart / "Mi lista" View (Aleixa Style) */
         .list-view { display: none; }
@@ -888,23 +1062,26 @@
     <button type="button" id="openCartBarBtn" class="btn-bar-open">Ver mi lista →</button>
 </div>
 
-<!-- Size / Variant Selection Modal -->
+<!-- Size / Variant Selection Modal — Aleixa Style -->
 <div id="sizeModalBackdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Elegir talla">
     <div class="size-modal">
-        <div class="size-modal-top">
-            <img id="modalThumb" class="size-modal-thumb" src="" alt="" style="display:none;">
-            <div class="size-modal-info">
-                <span id="modalCode" class="card-cat"></span>
+        <button type="button" id="closeSizeModal" class="modal-close" aria-label="Cerrar">×</button>
+        <div class="size-modal-media">
+            <img id="modalThumb" class="size-modal-photo" src="" alt="" style="display:none;">
+            <div id="modalPlaceholder" class="size-modal-placeholder" style="display:none;"></div>
+        </div>
+        <div class="size-modal-panel">
+            <div class="size-modal-head">
+                <span id="modalCode" class="size-modal-eyebrow"></span>
                 <h3 id="modalTitle"></h3>
                 <div id="modalPrice" class="size-modal-price"></div>
             </div>
-            <button type="button" id="closeSizeModal" class="modal-close" aria-label="Cerrar">×</button>
-        </div>
-        <div class="size-modal-body">
             <div>
-                <div class="size-label" style="margin-bottom:8px;">Selecciona una talla / opción</div>
+                <div class="size-label">Elige tu talla</div>
                 <div id="modalSizesGrid" class="size-grid"></div>
             </div>
+            <div id="modalSpecs" class="modal-specs"></div>
+            <p id="modalInCartHint" class="modal-in-cart-hint" style="display:none;"></p>
             <button type="button" id="modalAddBtn" class="btn-modal-add">Agregar a mi lista</button>
         </div>
     </div>
@@ -1034,10 +1211,12 @@ function openSizeModal(itemId) {
     modalVariantId = firstInStock ? firstInStock.id : null;
     renderSizeModal();
     document.getElementById('sizeModalBackdrop').classList.add('open');
+    document.body.classList.add('modal-open');
 }
 
 function closeSizeModal() {
     document.getElementById('sizeModalBackdrop').classList.remove('open');
+    document.body.classList.remove('modal-open');
     modalProductId = null;
     modalVariantId = null;
 }
@@ -1053,22 +1232,69 @@ function renderSizeModal() {
     const chosen = item.variants.find(v => v.id === modalVariantId) || item.variants[0];
     const img = item.images.find(im => chosen && im.variant_id === chosen.id) || item.images[0];
     const thumbEl = document.getElementById('modalThumb');
+    const phEl = document.getElementById('modalPlaceholder');
     if (img) {
-        thumbEl.src = img.url;
+        thumbEl.src = img.large_url || img.url;
         thumbEl.alt = item.name;
         thumbEl.style.display = 'block';
+        phEl.style.display = 'none';
     } else {
         thumbEl.style.display = 'none';
+        phEl.textContent = (item.name || 'K').slice(0, 1).toUpperCase();
+        phEl.style.display = 'grid';
     }
-    document.getElementById('modalCode').textContent = `${item.category} · ${item.code}`;
+
+    document.getElementById('modalCode').textContent = `${item.category || 'CATÁLOGO'} · #${item.code}`;
     document.getElementById('modalTitle').textContent = item.name;
     document.getElementById('modalPrice').textContent = chosen ? formatMoney(chosen.price_num) : priceRangeLabel(item);
+
     document.getElementById('modalSizesGrid').innerHTML = item.variants.map(v => `
         <button type="button" class="size-opt ${chosen && v.id === chosen.id ? 'active' : ''}" ${v.in_stock ? '' : 'disabled'} onclick="pickModalVariant(${v.id})">
             ${escapeHtml(v.label || v.sku)}
         </button>
     `).join('');
-    document.getElementById('modalAddBtn').disabled = !chosen || !chosen.in_stock;
+
+    const specs = [];
+    specs.push({ k: 'Artículo', v: `#${item.code}` });
+    if (chosen && chosen.attrs && typeof chosen.attrs === 'object') {
+        Object.entries(chosen.attrs).forEach(([attrK, attrV]) => {
+            if (attrK && attrV) specs.push({ k: attrK, v: attrV });
+        });
+    } else if (chosen && chosen.label) {
+        specs.push({ k: 'Talla', v: chosen.label });
+    }
+    let stateHtml = '<span class="stock-dot out">Agotado</span>';
+    if (chosen && chosen.in_stock) {
+        if (chosen.available !== null && chosen.available <= 3) {
+            stateHtml = `<span class="stock-dot low">Últimas ${chosen.available}</span>`;
+        } else {
+            stateHtml = '<span class="stock-dot ok">Disponible</span>';
+        }
+    }
+    document.getElementById('modalSpecs').innerHTML = specs.map(s => `
+        <div class="modal-spec-row">
+            <span class="spec-k">${escapeHtml(s.k)}</span>
+            <span class="spec-v">${escapeHtml(s.v)}</span>
+        </div>
+    `).join('') + `
+        <div class="modal-spec-row">
+            <span class="spec-k">Estado</span>
+            <span class="spec-v">${stateHtml}</span>
+        </div>
+    `;
+
+    const existing = chosen ? cart.find(c => c.key === `${item.id}:${chosen.id}`) : null;
+    const hintEl = document.getElementById('modalInCartHint');
+    const addBtn = document.getElementById('modalAddBtn');
+    if (existing) {
+        hintEl.textContent = `✓ Ya tienes ${existing.qty} en tu lista`;
+        hintEl.style.display = 'block';
+        addBtn.textContent = 'Agregar otra a mi lista';
+    } else {
+        hintEl.style.display = 'none';
+        addBtn.textContent = 'Agregar a mi lista';
+    }
+    addBtn.disabled = !chosen || !chosen.in_stock;
 }
 
 function confirmModalAdd() {
@@ -1289,6 +1515,11 @@ document.getElementById('closeSizeModal').addEventListener('click', closeSizeMod
 document.getElementById('modalAddBtn').addEventListener('click', confirmModalAdd);
 document.getElementById('sizeModalBackdrop').addEventListener('click', e => {
     if (e.target.id === 'sizeModalBackdrop') closeSizeModal();
+});
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.getElementById('sizeModalBackdrop').classList.contains('open')) {
+        closeSizeModal();
+    }
 });
 
 updateCartChrome();

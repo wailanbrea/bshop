@@ -69,9 +69,11 @@ class PublicCatalogController extends Controller
             foreach ($sortedImgs as $im) {
                 $renditions = $im->asset?->renditions?->keyBy('rendition');
                 $r = $renditions?->get('card') ?: $renditions?->get('detail') ?: $renditions?->get('thumb');
+                $large = $renditions?->get('detail') ?: $r;
                 if ($r) {
                     $url = $storage->url($r);
-                    $imgs[] = ['url' => $url, 'variant_id' => $im->variant_id];
+                    $largeUrl = $large ? $storage->url($large) : $url;
+                    $imgs[] = ['url' => $url, 'large_url' => $largeUrl, 'variant_id' => $im->variant_id];
                     if ($ogImage === null) {
                         $ogImage = url($url);
                     }
@@ -93,10 +95,19 @@ class PublicCatalogController extends Controller
                     $maxPrice = $priceFloat;
                 }
                 $label = $v->attributeValues->map(fn ($av) => trim((string) $av->value))->filter()->implode(' / ');
+                $attrs = [];
+                foreach ($v->attributeValues as $av) {
+                    $attrName = trim((string) ($av->attribute?->name ?? ''));
+                    $attrVal = trim((string) $av->value);
+                    if ($attrName !== '' && $attrVal !== '') {
+                        $attrs[$attrName] = $attrVal;
+                    }
+                }
                 $variantsList[] = [
                     'id' => $v->id,
                     'sku' => $v->sku,
                     'label' => $label,
+                    'attrs' => $attrs,
                     'price' => number_format($priceFloat, 2, '.', ','),
                     'price_num' => round($priceFloat, 2),
                     'available' => $p->track_stock ? (int) floor($avail) : null,
