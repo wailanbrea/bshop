@@ -168,7 +168,7 @@
         /* Filter controls */
         .controls { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
         .search-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-        .search-row input {
+        .search-row input[type="search"] {
             flex: 1 1 220px;
             min-width: 0;
             padding: 11px 14px;
@@ -179,20 +179,30 @@
             color: var(--text);
             outline: none;
         }
-        .search-row input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(176, 137, 67, 0.14); }
+        .search-row input[type="search"]:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(176, 137, 67, 0.14); }
         .toggle-stock {
             display: inline-flex;
             align-items: center;
-            gap: 6px;
-            font-size: 0.82rem;
-            font-weight: 600;
-            color: var(--muted);
+            justify-content: center;
+            gap: 8px;
+            font-size: 0.84rem;
+            font-weight: 700;
+            color: #4f4133;
             white-space: nowrap;
             cursor: pointer;
             background: #fff;
             border: 1px solid var(--border);
             border-radius: 12px;
-            padding: 9px 12px;
+            padding: 10px 14px;
+            user-select: none;
+        }
+        .toggle-stock input[type="checkbox"] {
+            flex: 0 0 auto;
+            width: 17px;
+            height: 17px;
+            margin: 0;
+            accent-color: var(--dark);
+            cursor: pointer;
         }
         .chips { display: flex; gap: 7px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
         .chips::-webkit-scrollbar { display: none; }
@@ -317,25 +327,35 @@
         .sizes-row {
             display: flex;
             flex-wrap: wrap;
-            align-items: center;
-            justify-content: space-between;
-            gap: 6px;
+            align-items: flex-start;
+            gap: 5px;
             margin-top: 2px;
         }
         .sizes-pill {
             display: inline-block;
             background: var(--pill-bg);
             color: #514335;
-            font-size: 0.72rem;
+            font-size: 0.71rem;
             font-weight: 600;
             padding: 4px 9px;
             border-radius: 10px;
             line-height: 1.3;
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .card-bottom {
+            margin-top: auto;
+            padding-top: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
         }
         .stock-dot {
             display: inline-flex;
             align-items: center;
-            gap: 4px;
+            gap: 5px;
             font-size: 0.72rem;
             font-weight: 700;
             white-space: nowrap;
@@ -346,6 +366,7 @@
             height: 7px;
             border-radius: 50%;
             display: inline-block;
+            flex-shrink: 0;
         }
         .stock-dot.ok { color: var(--ok); }
         .stock-dot.ok::before { background: #16a34a; }
@@ -355,32 +376,38 @@
         .stock-dot.out::before { background: #dc2626; }
 
         .card-price {
-            font-size: 1.05rem;
+            font-size: 1.06rem;
             font-weight: 800;
             color: var(--gold);
-            white-space: nowrap;
             font-variant-numeric: tabular-nums;
-            margin-top: 2px;
+            line-height: 1.18;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: baseline;
+            column-gap: 4px;
         }
+        .price-tok { white-space: nowrap; }
 
         /* Single Action Button per Card */
-        .card-action-wrap { margin-top: auto; padding-top: 6px; }
+        .card-action-wrap { padding-top: 5px; }
         .btn-card {
             width: 100%;
+            min-height: 40px;
             border: 1.3px solid var(--gold);
             background: #fff;
             color: var(--dark);
             border-radius: 999px;
-            padding: 10px 10px;
-            font-size: 0.74rem;
+            padding: 10px 8px;
+            font-size: 0.73rem;
             font-weight: 800;
-            letter-spacing: 0.05em;
+            letter-spacing: 0.04em;
             text-transform: uppercase;
+            white-space: nowrap;
             cursor: pointer;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            gap: 6px;
+            gap: 5px;
             transition: all 0.16s ease;
         }
         .btn-card:hover:not(:disabled) {
@@ -651,16 +678,16 @@
             .brand h1 { font-size: 0.96rem; }
             .btn-cart-top { min-height: 40px; padding: 8px 12px; font-size: 0.8rem; }
             .wrap { padding: 12px 10px 26px; }
-            .search-row input { font-size: 16px; padding: 11px 12px; }
-            .toggle-stock { width: 100%; justify-content: center; padding: 10px 12px; }
+            .search-row input[type="search"] { font-size: 16px; padding: 11px 12px; }
+            .toggle-stock { width: 100%; justify-content: center; padding: 10px 14px; }
             .chip { padding: 8px 14px; font-size: 0.82rem; }
             .grid { gap: 10px; }
             .card { border-radius: 15px; }
             .card-body { padding: 10px 10px 12px; gap: 5px; }
-            .card-title { font-size: 0.86rem; }
-            .sizes-pill { font-size: 0.68rem; padding: 3px 7px; }
-            .card-price { font-size: 0.94rem; white-space: normal; }
-            .btn-card { min-height: 40px; padding: 9px 8px; font-size: 0.69rem; letter-spacing: 0.03em; }
+            .card-title { font-size: 0.87rem; min-height: 2.52em; }
+            .sizes-pill { font-size: 0.68rem; padding: 3px 8px; }
+            .card-price { font-size: 0.98rem; }
+            .btn-card { min-height: 40px; padding: 9px 6px; font-size: 0.66rem; letter-spacing: 0.015em; gap: 4px; }
             .pastel-panel { padding: 15px; border-radius: 16px; }
             .field input, .field textarea { font-size: 16px; }
             .cart-bar {
@@ -1146,6 +1173,30 @@ function priceRangeLabel(item) {
     return formatMoney(min);
 }
 
+function priceRangeHtml(item) {
+    const min = Number(item.price_num || 0);
+    const max = Number(item.max_price_num || min);
+    if (max > min + 0.001) {
+        return `<span class="price-tok">${escapeHtml(formatMoney(min))}</span><span class="price-tok">– ${escapeHtml(formatMoney(max))}</span>`;
+    }
+    return `<span class="price-tok">${escapeHtml(formatMoney(min))}</span>`;
+}
+
+function compactSizesText(it) {
+    if (!it.variants || it.variants.length <= 1) return 'Talla: Única';
+    const rawLabels = it.variants.map(v => String(v.label || v.sku || '').trim()).filter(Boolean);
+    if (!rawLabels.length) return 'Varias tallas';
+    // If all variants share a "Color / Size" prefix (e.g. "Negro / M", "Negro / L"), compact to "Tallas: M · L · XL"
+    const split = rawLabels.map(l => l.split('/').map(s => s.trim()).filter(Boolean));
+    if (split.every(parts => parts.length === 2)) {
+        const firstSet = new Set(split.map(parts => parts[0].toLowerCase()));
+        if (firstSet.size === 1) {
+            return `Tallas: ${split.map(parts => parts[1]).join(' · ')}`;
+        }
+    }
+    return `Tallas: ${rawLabels.join(' · ')}`;
+}
+
 function updateCartChrome() {
     const pieces = totalPieces();
     const sum = totalAmount();
@@ -1234,10 +1285,23 @@ function renderSizeModal() {
     const thumbEl = document.getElementById('modalThumb');
     const phEl = document.getElementById('modalPlaceholder');
     if (img) {
-        thumbEl.src = img.large_url || img.url;
+        const fastSrc = img.url;
+        const hiResSrc = img.large_url || img.url;
+        thumbEl.src = fastSrc;
         thumbEl.alt = item.name;
         thumbEl.style.display = 'block';
         phEl.style.display = 'none';
+        if (hiResSrc && hiResSrc !== fastSrc) {
+            const targetProductId = item.id;
+            const targetVariantId = chosen ? chosen.id : null;
+            const pre = new Image();
+            pre.onload = () => {
+                if (modalProductId === targetProductId && modalVariantId === targetVariantId) {
+                    thumbEl.src = hiResSrc;
+                }
+            };
+            pre.src = hiResSrc;
+        }
     } else {
         thumbEl.style.display = 'none';
         phEl.textContent = (item.name || 'K').slice(0, 1).toUpperCase();
@@ -1454,9 +1518,7 @@ function renderGrid() {
         else if (it.available !== null && it.available <= 3) stockHtml = `<span class="stock-dot low">Últimas ${it.available}</span>`;
         else stockHtml = '<span class="stock-dot ok">Disponible</span>';
 
-        const sizesText = hasMultiple
-            ? `Tallas: ${it.variants.map(v => v.label || v.sku).filter(Boolean).join(' · ')}`
-            : 'Talla: Única';
+        const sizesText = compactSizesText(it);
 
         const photoClick = it.in_stock
             ? (hasMultiple ? `openSizeModal(${it.id})` : `toggleSingleItem(${it.id})`)
@@ -1466,7 +1528,7 @@ function renderGrid() {
         if (!it.in_stock) {
             buttonHtml = `<button type="button" class="btn-card" disabled>Agotado</button>`;
         } else if (hasMultiple) {
-            buttonHtml = `<button type="button" class="btn-card ${inCartAny ? 'in-list' : ''}" onclick="openSizeModal(${it.id})">${inCartAny ? '♥ Elegir otra talla' : '♡ Elegir talla'}</button>`;
+            buttonHtml = `<button type="button" class="btn-card ${inCartAny ? 'in-list' : ''}" onclick="openSizeModal(${it.id})">${inCartAny ? '♥ Elegir otra' : '♡ Elegir talla'}</button>`;
         } else {
             buttonHtml = `<button type="button" class="btn-card ${inCartAny ? 'in-list' : ''}" onclick="toggleSingleItem(${it.id})">${inCartAny ? '♥ En mi lista' : '♡ Agregar a mi lista'}</button>`;
         }
@@ -1481,11 +1543,13 @@ function renderGrid() {
                 <div class="card-cat">${escapeHtml(it.category || 'CATÁLOGO')}</div>
                 <h2 class="card-title">${escapeHtml(it.name)}</h2>
                 <div class="sizes-row">
-                    <span class="sizes-pill">${escapeHtml(sizesText)}</span>
-                    ${stockHtml}
+                    <span class="sizes-pill" title="${escapeHtml(sizesText)}">${escapeHtml(sizesText)}</span>
                 </div>
-                <div class="card-price">${escapeHtml(priceRangeLabel(it))}</div>
-                <div class="card-action-wrap">${buttonHtml}</div>
+                <div class="card-bottom">
+                    ${stockHtml}
+                    <div class="card-price">${priceRangeHtml(it)}</div>
+                    <div class="card-action-wrap">${buttonHtml}</div>
+                </div>
             </div>
         </article>`;
     }).join('');
