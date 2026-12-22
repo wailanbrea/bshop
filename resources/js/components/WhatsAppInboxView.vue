@@ -225,6 +225,39 @@ function openPreviewModal(prod: CatalogProductPreview) {
     previewModalProduct.value = prod;
 }
 
+const msgApartadoBusyId = ref<number | null>(null);
+const msgApartadoResult = ref<Record<number, { ok: boolean; text: string }>>({});
+
+async function createApartadoFromMsg(messageId: number) {
+    if (!root.value || !selectedId.value || msgApartadoBusyId.value) return;
+    msgApartadoBusyId.value = messageId;
+    try {
+        const res = (await api.post(`${root.value}/conversations/${selectedId.value}/messages/${messageId}/apartado`)).data.data;
+        const addedCount = Array.isArray(res.added) ? res.added.length : 0;
+        const skippedCount = Array.isArray(res.skipped) ? res.skipped.length : 0;
+        let text = `Apartado #${res.basket_number} listo para ${res.customer_name} (${addedCount} artículo${addedCount === 1 ? '' : 's'} agregado${addedCount === 1 ? '' : 's'}).`;
+        if (skippedCount > 0) {
+            text += ` Omitidos: ${res.skipped.join(', ')}.`;
+        }
+        msgApartadoResult.value = {
+            ...msgApartadoResult.value,
+            [messageId]: { ok: addedCount > 0, text },
+        };
+        if (activeConversation.value && ['new', 'quoting'].includes(activeConversation.value.crm_stage)) {
+            activeConversation.value.crm_stage = 'reserved';
+        }
+        previewRequested.clear();
+        await loadCatalogPreviews(messages.value);
+    } catch (e) {
+        msgApartadoResult.value = {
+            ...msgApartadoResult.value,
+            [messageId]: { ok: false, text: errorMessage(e) },
+        };
+    } finally {
+        msgApartadoBusyId.value = null;
+    }
+}
+
 function stockLabel(p: { in_stock: boolean; available: number | null }): string {
     if (!p.in_stock) return 'Agotado';
     if (p.available !== null && p.available <= 3) return `Últimas ${p.available}`;
@@ -1329,6 +1362,22 @@ defineExpose({ openConversation, reload: loadConversations });
                                             <span class="wa-product-price">{{ prod.price }}</span>
                                         </span>
                                     </button>
+                                    <button
+                                        v-if="canSend && m.direction === 'inbound' && !m.is_internal"
+                                        type="button"
+                                        class="wa-create-apartado-btn"
+                                        :disabled="msgApartadoBusyId === m.id"
+                                        @click="createApartadoFromMsg(m.id)"
+                                    >
+                                        {{ msgApartadoBusyId === m.id ? 'Creando apartado…' : `✓ Confirmar y crear apartado (${messageProductPreviews(m.body).length})` }}
+                                    </button>
+                                    <p
+                                        v-if="msgApartadoResult[m.id]"
+                                        class="wa-apartado-result"
+                                        :class="msgApartadoResult[m.id].ok ? 'ok' : 'err'"
+                                    >
+                                        {{ msgApartadoResult[m.id].text }}
+                                    </p>
                                 </div>
 
                                 <footer class="wa-bubble-foot">
@@ -2641,6 +2690,45 @@ defineExpose({ openConversation, reload: loadConversations });
     color: #9b7229;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
+}
+.wa-create-apartado-btn {
+    width: 100%;
+    min-height: 38px;
+    border: 0;
+    border-radius: 10px;
+    background: #23180f;
+    color: #fff;
+    font-size: 0.78rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    padding: 8px 12px;
+    cursor: pointer;
+    transition: background 0.14s ease;
+}
+.wa-create-apartado-btn:hover:not(:disabled) {
+    background: #3a291b;
+}
+.wa-create-apartado-btn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+.wa-apartado-result {
+    margin: 2px 0 0;
+    padding: 7px 10px;
+    border-radius: 8px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.35;
+}
+.wa-apartado-result.ok {
+    background: #ecfdf5;
+    color: #166534;
+    border: 1px solid #bbf7d0;
+}
+.wa-apartado-result.err {
+    background: #fef2f2;
+    color: #991b1b;
+    border: 1px solid #fecaca;
 }
 
 /* Modal grande de vista previa de producto */

@@ -150,6 +150,18 @@ class WhatsAppInboxController extends Controller
         return response()->json(['data' => ['cancelled' => true]]);
     }
 
+    public function createApartadoFromMessage(Request $request, StoreContext $context, \App\Domain\Sales\WhatsAppAutoApartadoService $autoApartado)
+    {
+        return response()->json([
+            'data' => $autoApartado->createApartadoFromMessage(
+                $context,
+                (int) $request->route('conversation'),
+                (int) $request->route('message'),
+                $request->user(),
+            ),
+        ]);
+    }
+
     public function destroy(Request $request, StoreContext $context, WhatsAppInboxService $inbox)
     {
         $inbox->deleteConversation($context->store()->id, (int) $request->route('conversation'));

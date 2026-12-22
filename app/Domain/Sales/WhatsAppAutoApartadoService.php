@@ -82,11 +82,35 @@ final class WhatsAppAutoApartadoService
             return null;
         }
 
-        // Extract optional quantity suffix: "x2", "x 2", "*2", "cant 2", "cantidad 2"
+        // Strip common bullet prefixes (•, -, *) from public catalog "Mi lista" lines
+        $clean = preg_replace('/^[•·\-\*]\s+/u', '', $clean) ?? $clean;
+
+        // Strip trailing estimated price tags like "(US$ 30.00)" or "($45.00)"
+        $clean = preg_replace('/\s*\((?:US\$|\$|RD\$|DOP)?\s*[\d.,]+\)\s*$/iu', '', $clean) ?? $clean;
+
+        // Extract optional quantity suffix: "x2", "×2", "x 2", "*2", "cant 2", "cantidad 2"
         $qty = 1;
-        if (preg_match('/(?:^|\s)(?:x|\*|cant(?:idad)?\.?)\s*(\d{1,2})\s*$/iu', $clean, $qm)) {
+        if (preg_match('/(?:^|\s)(?:x|×|\*|cant(?:idad)?\.?)\s*(\d{1,2})\s*$/iu', $clean, $qm)) {
             $qty = max(1, min(20, (int) $qm[1]));
             $clean = trim(substr($clean, 0, -strlen($qm[0])));
+        }
+
+        // Handle public catalog bullet format: "K-390 Product Name · Talla Blanco / Unitalla"
+        if (preg_match('/^K-(\d{1,7})\b(.*)$/iu', $clean, $cm)) {
+            $rest = trim((string) ($cm[2] ?? ''));
+            $qualifier = '';
+            if (preg_match('/·\s*Talla\s+(.+)$/iu', $rest, $tm)) {
+                $qualifier = trim($tm[1]);
+            } elseif (preg_match('/^([A-Za-z0-9\/ ]{1,20})$/u', $rest) && $rest !== '') {
+                $qualifier = trim($rest);
+            }
+
+            return [
+                'kind' => 'product_id',
+                'value' => (int) $cm[1],
+                'qualifier' => $qualifier,
+                'quantity' => $qty,
+            ];
         }
 
         // Pattern A: explicit short product code (K-42, K42, #42, P-42, COD 42, CODIGO 42)
@@ -134,10 +158,28 @@ final class WhatsAppAutoApartadoService
             return;
         }
 
-        // Support multi-code messages from Public Catalog cart (e.g. "K-222, K-215 M" or newline-separated)
+        // Support multi-code messages from Public Catalog cart (including Aleixa-style "Mi lista" bullets)
         if (($msg['type'] ?? '') === 'text') {
             $rawText = trim((string) ($msg['text']['body'] ?? ''));
             if (preg_match('/[,\n;]/', $rawText)) {
+                $lines = array_values(array_filter(array_map('trim', preg_split('/\r?\n/', $rawText) ?: [])));
+                $bulletSegments = [];
+                foreach ($lines as $line) {
+                    if (preg_match('/^[•·\-\*]\s*K-\d+/iu', $line)) {
+                        $bulletSegments[] = $line;
+                    }
+                }
+                if (count($bulletSegments) >= 1 && count($bulletSegments) <= 15) {
+                    foreach ($bulletSegments as $idx => $seg) {
+                        $subMsg = $msg;
+                        $subMsg['id'] = (string) ($msg['id'] ?? 'list').':'.$idx;
+                        $subMsg['text'] = ['body' => $seg];
+                        $this->handleSingleCommand($storeId, $subMsg, $recorded);
+                    }
+
+                    return;
+                }
+
                 $segments = array_values(array_filter(array_map('trim', preg_split('/[,\n;]+/', $rawText) ?: [])));
                 if (count($segments) >= 2 && count($segments) <= 10) {
                     $parsedMulti = array_values(array_filter(array_map(
@@ -834,6 +876,122 @@ final class WhatsAppAutoApartadoService
             'request_id' => (int) $req->id,
             'order_id' => (int) $updated['id'],
             'basket_number' => $updated['basket_number'] ?: (string) $updated['id'],
+        ];
+    }
+
+    /**
+     * Converts a WhatsApp catalog message containing K-XXX lines directly into the customer's
+     * active weekly Apartado (one click from the inbox).
+     *
+     * @return array{order_id: int, basket_number: string, customer_name: string, added: array<int, string>, skipped: array<int, string>}
+     */
+    public function createApartadoFromMessage(
+        StoreContext $context,
+        int $conversationId,
+        int $messageId,
+        User $actor,
+    ): array {
+        $storeId = $context->store()->id;
+        $conv = DB::table('whatsapp_conversations')
+            ->where('store_id', $storeId)
+            ->where('id', $conversationId)
+            ->first();
+        abort_unless($conv !== null, 404, 'Conversación no encontrada.');
+
+        $msgRow = DB::table('whatsapp_messages')
+            ->where('conversation_id', $conversationId)
+            ->where('id', $messageId)
+            ->first();
+        abort_unless($msgRow !== null, 404, 'Mensaje no encontrado.');
+
+        $warehouse = Warehouse::where('store_id', $storeId)->where('is_active', true)->orderBy('id')->first();
+        abort_unless($warehouse !== null, 409, 'No hay almacén activo en esta sucursal.');
+
+        $rawBody = (string) ($msgRow->body ?? '');
+        $lines = array_values(array_filter(array_map('trim', preg_split('/\r?\n/', $rawBody) ?: [])));
+        $parsedItems = [];
+        foreach ($lines as $line) {
+            if (! preg_match('/\bK-(\d+)\b/i', $line)) {
+                continue;
+            }
+            $cmd = self::parseInboundCommand(['type' => 'text', 'text' => ['body' => $line]]);
+            if ($cmd && $cmd['kind'] === 'product_id') {
+                $parsedItems[] = $cmd;
+            }
+        }
+
+        if (! $parsedItems) {
+            // Fallback: extract bare K-XXX codes if message had unusual formatting
+            preg_match_all('/\bK-(\d+)\b/i', $rawBody, $m);
+            foreach (array_unique(array_map('intval', $m[1] ?? [])) as $pid) {
+                $parsedItems[] = ['kind' => 'product_id', 'value' => $pid, 'qualifier' => '', 'quantity' => 1];
+            }
+        }
+        abort_unless(count($parsedItems) > 0, 422, 'No se encontraron códigos K-XXX en este mensaje.');
+
+        $customer = $this->findOrCreateCustomer($storeId, $conversationId, (string) $conv->wa_phone, $conv->profile_name ?: null);
+        $seed = 'msg-apartado:'.$messageId;
+        $order = $this->findOrCreateOpenBasket($context, $storeId, $warehouse->id, $customer->id, $actor, $seed);
+
+        $added = [];
+        $skipped = [];
+
+        foreach ($parsedItems as $idx => $cmd) {
+            $product = Product::where('store_id', $storeId)
+                ->with(['variants' => fn ($q) => $q->where('is_active', true)->orderBy('id'), 'variants.attributeValues'])
+                ->find((int) $cmd['value']);
+            if (! $product || $product->variants->isEmpty()) {
+                $skipped[] = "K-{$cmd['value']} (no encontrado)";
+
+                continue;
+            }
+
+            $stockMap = $this->availableStockMap($warehouse->id, $product->variants, (bool) $product->track_stock);
+            $variant = null;
+            $qNorm = $this->normalizeText((string) $cmd['qualifier']);
+            if ($qNorm !== '') {
+                $variant = $product->variants->first(function (ProductVariant $v) use ($qNorm) {
+                    $lbl = $this->normalizeText($this->variantLabel($v));
+                    $sku = $this->normalizeText((string) $v->sku);
+
+                    return $lbl === $qNorm || $sku === $qNorm || ($lbl !== '' && str_contains($lbl, $qNorm));
+                });
+            }
+            if (! $variant) {
+                $variant = $product->variants->first(fn (ProductVariant $v) => ($stockMap[$v->id] ?? 0) >= 1)
+                    ?: $product->variants->first();
+            }
+
+            $avail = $stockMap[$variant->id] ?? 0;
+            $qty = max(1, min(20, (int) $cmd['quantity']));
+            if ($product->track_stock && $avail < $qty) {
+                $skipped[] = "K-{$product->id} {$product->name} (sin stock)";
+
+                continue;
+            }
+
+            try {
+                $order = $this->addVariantToBasket($context, $order, $variant->id, $qty, $actor, "{$seed}:{$idx}");
+                $lbl = $this->variantLabel($variant);
+                $added[] = "K-{$product->id} {$product->name}".($lbl ? " ({$lbl})" : '');
+            } catch (\Throwable $e) {
+                $skipped[] = "K-{$product->id} {$product->name} ({$e->getMessage()})";
+            }
+        }
+
+        if ($added && Schema::hasColumn('whatsapp_conversations', 'crm_stage')) {
+            DB::table('whatsapp_conversations')
+                ->where('id', $conversationId)
+                ->whereIn('crm_stage', ['new', 'quoting'])
+                ->update(['crm_stage' => 'reserved', 'updated_at' => now()]);
+        }
+
+        return [
+            'order_id' => (int) $order['id'],
+            'basket_number' => (string) ($order['basket_number'] ?: $order['id']),
+            'customer_name' => (string) $customer->name,
+            'added' => $added,
+            'skipped' => $skipped,
         ];
     }
 
