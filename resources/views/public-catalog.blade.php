@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="robots" content="noindex, nofollow, noarchive">
-    <title>Catálogo · {{ $store->name }}</title>
-    <meta property="og:title" content="Catálogo disponible · {{ $store->name }}">
+    <title>Catálogo · {{ $displayName }}</title>
+    <meta property="og:title" content="Catálogo disponible · {{ $displayName }}">
     <meta property="og:description" content="Explora nuestras prendas disponibles con fotos, precios y stock en vivo. Agrega tus favoritas a tu lista y envíala por WhatsApp.">
     @if($ogImage)
         <meta property="og:image" content="{{ $ogImage }}">
@@ -969,12 +969,12 @@
     <div class="topbar-inner">
         <a class="brand" id="brandHome" href="javascript:void(0)">
             @if($logoUri)
-                <img src="{{ $logoUri }}" alt="{{ $store->name }}">
+                <img src="{{ $logoUri }}" alt="{{ $displayName }}">
             @else
-                <div class="brand-mark">{{ mb_strtoupper(mb_substr($store->name, 0, 1)) }}</div>
+                <div class="brand-mark">{{ mb_strtoupper(mb_substr($displayName, 0, 1)) }}</div>
             @endif
             <div class="brand-text">
-                <h1>{{ $store->name }}</h1>
+                <h1>{{ $displayName }}</h1>
                 <small>Catálogo en vivo · agrega tus favoritas a tu lista</small>
             </div>
         </a>
@@ -1067,7 +1067,7 @@
                             <input id="custPhone" type="tel" placeholder="(978) 000-0000" maxlength="40">
                         </div>
                         <div class="field">
-                            <label for="custNote">Notas para {{ $store->name }}</label>
+                            <label for="custNote">Notas para {{ $displayName }}</label>
                             <textarea id="custNote" placeholder="Ej.: Necesito el pedido antes del viernes o alguna consulta de talla."></textarea>
                         </div>
                         <button type="submit" id="sendWaBtn" class="btn-wa-send">
@@ -1119,7 +1119,7 @@
 <script>
 const ITEMS = @json($items);
 const STORE_ID = @json($store->id);
-const STORE_NAME = @json($store->name);
+const STORE_NAME = @json($displayName);
 const WA_DIGITS = @json($waDigits);
 const CURRENCY = @json($currencyPrefix);
 const STORAGE_KEY = `keylashop_catalog_cart_${STORE_ID}`;

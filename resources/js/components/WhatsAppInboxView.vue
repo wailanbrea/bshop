@@ -153,6 +153,89 @@ const selectedId = ref<number | null>(props.initialConversationId || null);
 const activeConversation = ref<any>(null);
 const customerContext = ref<CustomerContext | null>(null);
 const messages = ref<ChatMessage[]>([]);
+type CatalogProductPreview = {
+    id: number;
+    code: string;
+    name: string;
+    category: string;
+    price: string;
+    available: number | null;
+    in_stock: boolean;
+    image_url: string | null;
+    large_url: string | null;
+    variants: Array<{
+        id: number;
+        sku: string;
+        label: string;
+        price: string;
+        available: number | null;
+        in_stock: boolean;
+    }>;
+};
+const catalogPreviews = ref<Record<string, CatalogProductPreview | null>>({});
+const previewModalProduct = ref<CatalogProductPreview | null>(null);
+const previewRequested = new Set<string>();
+
+function extractProductCodes(body: string | null | undefined): string[] {
+    if (!body) return [];
+    const matches = body.match(/\bK-(\d+)\b/gi) || [];
+    const unique: string[] = [];
+    for (const raw of matches) {
+        const norm = `K-${raw.slice(2)}`;
+        if (!unique.includes(norm)) unique.push(norm);
+    }
+    return unique;
+}
+
+function messageProductPreviews(body: string | null | undefined): CatalogProductPreview[] {
+    const codes = extractProductCodes(body);
+    return codes
+        .map((c) => catalogPreviews.value[c])
+        .filter((p): p is CatalogProductPreview => Boolean(p));
+}
+
+async function loadCatalogPreviews(msgs: ChatMessage[]) {
+    if (!root.value) return;
+    const needed: string[] = [];
+    for (const m of msgs) {
+        for (const code of extractProductCodes(m.body)) {
+            if (!previewRequested.has(code) && !needed.includes(code)) {
+                needed.push(code);
+            }
+        }
+    }
+    if (!needed.length) return;
+    needed.forEach((c) => previewRequested.add(c));
+    try {
+        const res = await api.get(`${root.value}/catalog-preview`, {
+            params: { codes: needed.join(',') },
+        });
+        const data = (res.data?.data || {}) as Record<string, CatalogProductPreview>;
+        const next: Record<string, CatalogProductPreview | null> = { ...catalogPreviews.value };
+        for (const c of needed) {
+            next[c] = data[c] ?? null;
+        }
+        catalogPreviews.value = next;
+    } catch {
+        needed.forEach((c) => previewRequested.delete(c));
+    }
+}
+
+function openPreviewModal(prod: CatalogProductPreview) {
+    previewModalProduct.value = prod;
+}
+
+function stockLabel(p: { in_stock: boolean; available: number | null }): string {
+    if (!p.in_stock) return 'Agotado';
+    if (p.available !== null && p.available <= 3) return `Últimas ${p.available}`;
+    return 'Disponible';
+}
+
+function stockClass(p: { in_stock: boolean; available: number | null }): string {
+    if (!p.in_stock) return 'out';
+    if (p.available !== null && p.available <= 3) return 'low';
+    return 'ok';
+}
 const pendingRequests = ref<PendingDepositRequest[]>([]);
 const reqBusyId = ref<number | null>(null);
 const reqDepositById = ref<Record<number, string>>({});
@@ -347,6 +430,7 @@ async function openConversation(id: number, silent = false) {
         activeConversation.value = res.conversation;
         customerContext.value = res.customer_context;
         messages.value = res.messages || [];
+        void loadCatalogPreviews(messages.value);
         const local = conversations.value.find((c) => c.id === id);
         if (local && local.unread_count > 0) {
             local.unread_count = 0;
@@ -1216,6 +1300,37 @@ defineExpose({ openConversation, reload: loadConversations });
                                     {{ m.body }}
                                 </p>
 
+                                <div v-if="messageProductPreviews(m.body).length" class="wa-product-previews">
+                                    <button
+                                        v-for="prod in messageProductPreviews(m.body)"
+                                        :key="prod.code"
+                                        type="button"
+                                        class="wa-product-card"
+                                        @click="openPreviewModal(prod)"
+                                    >
+                                        <img
+                                            v-if="prod.image_url"
+                                            :src="prod.image_url"
+                                            :alt="prod.name"
+                                            class="wa-product-thumb"
+                                            loading="lazy"
+                                        />
+                                        <span v-else class="wa-product-thumb wa-product-ph">
+                                            {{ prod.name.slice(0, 1).toUpperCase() }}
+                                        </span>
+                                        <span class="wa-product-meta">
+                                            <span class="wa-product-top">
+                                                <span class="wa-product-code">{{ prod.code }}</span>
+                                                <span class="wa-product-stock" :class="stockClass(prod)">
+                                                    {{ stockLabel(prod) }}
+                                                </span>
+                                            </span>
+                                            <strong class="wa-product-name">{{ prod.name }}</strong>
+                                            <span class="wa-product-price">{{ prod.price }}</span>
+                                        </span>
+                                    </button>
+                                </div>
+
                                 <footer class="wa-bubble-foot">
                                     <span v-if="m.sender_user_name && (m.direction === 'outbound' || m.is_internal)">{{ m.sender_user_name }} · </span>
                                     <time>{{ formatDateTime(m.occurred_at) }}</time>
@@ -1335,6 +1450,45 @@ defineExpose({ openConversation, reload: loadConversations });
                     <p class="muted">Elige un chat de la izquierda para leer los mensajes, asignar vendedor, agregar etiquetas o responder.</p>
                 </div>
             </section>
+        </div>
+
+        <!-- Modal de vista previa rápida de producto desde el chat -->
+        <div
+            v-if="previewModalProduct"
+            class="wa-prod-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            :aria-label="previewModalProduct.name"
+            @click.self="previewModalProduct = null"
+        >
+            <div class="wa-prod-modal">
+                <button type="button" class="wa-prod-modal-close" aria-label="Cerrar" @click="previewModalProduct = null">×</button>
+                <div class="wa-prod-modal-media">
+                    <img
+                        v-if="previewModalProduct.large_url || previewModalProduct.image_url"
+                        :src="previewModalProduct.large_url || previewModalProduct.image_url || ''"
+                        :alt="previewModalProduct.name"
+                    />
+                    <div v-else class="wa-prod-modal-ph">{{ previewModalProduct.name.slice(0, 1).toUpperCase() }}</div>
+                </div>
+                <div class="wa-prod-modal-body">
+                    <span class="wa-prod-modal-eyebrow">{{ previewModalProduct.category }} · #{{ previewModalProduct.code }}</span>
+                    <h3>{{ previewModalProduct.name }}</h3>
+                    <div class="wa-prod-modal-price">{{ previewModalProduct.price }}</div>
+                    <div class="wa-prod-modal-stock" :class="stockClass(previewModalProduct)">
+                        ● {{ stockLabel(previewModalProduct) }}
+                        <span v-if="previewModalProduct.available !== null"> ({{ previewModalProduct.available }} disp.)</span>
+                    </div>
+                    <div v-if="previewModalProduct.variants.length" class="wa-prod-modal-variants">
+                        <div class="wa-prod-variants-title">Tallas / opciones</div>
+                        <div v-for="v in previewModalProduct.variants" :key="v.id" class="wa-prod-variant-row">
+                            <span>{{ v.label }}</span>
+                            <span class="wa-prod-variant-price">{{ v.price }}</span>
+                            <span class="wa-product-stock" :class="stockClass(v)">{{ stockLabel(v) }}</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     </section>
 </template>
@@ -2401,5 +2555,225 @@ defineExpose({ openConversation, reload: loadConversations });
     padding: 6px 12px;
     font-size: 0.82rem;
     white-space: nowrap;
+}
+
+/* Tarjetas visuales de productos K-XXX dentro de los mensajes */
+.wa-product-previews {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    margin-top: 10px;
+}
+.wa-product-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    text-align: left;
+    padding: 7px 9px;
+    border-radius: 12px;
+    border: 1px solid #e5dac9;
+    background: #fffdf9;
+    cursor: pointer;
+    transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.wa-product-card:hover {
+    border-color: #b08943;
+    box-shadow: 0 4px 12px rgba(72, 52, 26, 0.08);
+}
+.wa-product-thumb {
+    width: 54px;
+    height: 54px;
+    border-radius: 9px;
+    object-fit: cover;
+    flex-shrink: 0;
+    background: #f3ebe0;
+    border: 1px solid #eadfce;
+}
+.wa-product-ph {
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    font-size: 1.15rem;
+    color: #9b7a3f;
+}
+.wa-product-meta {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.wa-product-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+.wa-product-code {
+    background: #23180f;
+    color: #fff;
+    font-size: 0.68rem;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+.wa-product-stock {
+    font-size: 0.69rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+.wa-product-stock.ok { color: #15803d; }
+.wa-product-stock.low { color: #b45309; }
+.wa-product-stock.out { color: #b91c1c; }
+.wa-product-name {
+    font-size: 0.84rem;
+    line-height: 1.25;
+    color: #1f1711;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wa-product-price {
+    font-size: 0.82rem;
+    font-weight: 800;
+    color: #9b7229;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Modal grande de vista previa de producto */
+.wa-prod-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    background: rgba(24, 18, 12, 0.6);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+}
+.wa-prod-modal {
+    position: relative;
+    width: min(760px, 100%);
+    max-height: calc(100dvh - 32px);
+    background: #fff;
+    border-radius: 22px;
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.3);
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(260px, 1fr);
+    overflow: hidden;
+}
+.wa-prod-modal-close {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 5;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 0;
+    background: #23180f;
+    color: #fff;
+    font-size: 1.25rem;
+    line-height: 1;
+    cursor: pointer;
+}
+.wa-prod-modal-media {
+    background: #f8f5ef;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    min-height: 260px;
+}
+.wa-prod-modal-media img {
+    width: 100%;
+    max-height: 440px;
+    object-fit: contain;
+    border-radius: 12px;
+}
+.wa-prod-modal-ph {
+    font-size: 3rem;
+    font-weight: 800;
+    color: #b08943;
+}
+.wa-prod-modal-body {
+    padding: 24px 22px;
+    background: #fcf9f3;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.wa-prod-modal-eyebrow {
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #9b7a3f;
+    padding-right: 30px;
+}
+.wa-prod-modal-body h3 {
+    margin: 0;
+    font-size: 1.25rem;
+    line-height: 1.25;
+    color: #1f1711;
+}
+.wa-prod-modal-price {
+    font-size: 1.4rem;
+    font-weight: 800;
+    color: #b08943;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+.wa-prod-modal-stock {
+    font-size: 0.86rem;
+    font-weight: 700;
+}
+.wa-prod-modal-stock.ok { color: #15803d; }
+.wa-prod-modal-stock.low { color: #b45309; }
+.wa-prod-modal-stock.out { color: #b91c1c; }
+.wa-prod-modal-variants {
+    border-top: 1px solid #eadfce;
+    padding-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.wa-prod-variants-title {
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #7a6b5c;
+}
+.wa-prod-variant-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
+    align-items: center;
+    padding: 7px 10px;
+    background: #fff;
+    border: 1px solid #eadfce;
+    border-radius: 10px;
+    font-size: 0.82rem;
+}
+.wa-prod-variant-price {
+    font-weight: 700;
+    color: #514335;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+@media (max-width: 680px) {
+    .wa-prod-modal {
+        grid-template-columns: minmax(0, 1fr);
+        max-height: 90dvh;
+        overflow-y: auto;
+    }
+    .wa-prod-modal-media { min-height: 190px; padding: 14px; }
+    .wa-prod-modal-media img { max-height: 240px; }
 }
 </style>

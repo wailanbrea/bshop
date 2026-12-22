@@ -157,6 +157,98 @@ class WhatsAppInboxController extends Controller
         return response()->json(['data' => ['deleted' => true]]);
     }
 
+    public function catalogPreview(Request $request, StoreContext $context, \App\Domain\Media\ObjectStorage $storage)
+    {
+        $rawCodes = (string) $request->query('codes', '');
+        $storeId = $context->store()->id;
+        preg_match_all('/\bK-(\d+)\b/i', $rawCodes, $matches);
+        $ids = array_values(array_unique(array_slice(array_map('intval', $matches[1] ?? []), 0, 30)));
+        if (! $ids) {
+            return response()->json(['data' => []]);
+        }
+
+        $warehouseIds = \App\Models\Warehouse::where('store_id', $storeId)->where('is_active', true)->pluck('id')->all();
+        $products = \App\Models\Product::where('store_id', $storeId)
+            ->whereIn('id', $ids)
+            ->with([
+                'category:id,name',
+                'images.asset.renditions',
+                'variants' => fn ($q) => $q->where('is_active', true)->orderBy('id'),
+                'variants.attributeValues',
+            ])
+            ->get();
+
+        $allVariantIds = $products->flatMap(fn ($p) => $p->variants->pluck('id'))->all();
+        $stockByVariant = [];
+        if ($warehouseIds && $allVariantIds) {
+            $rows = \Illuminate\Support\Facades\DB::table('stock_balances')
+                ->whereIn('warehouse_id', $warehouseIds)
+                ->whereIn('variant_id', $allVariantIds)
+                ->groupBy('variant_id')
+                ->selectRaw('variant_id, COALESCE(SUM(on_hand - reserved), 0) as avail')
+                ->get();
+            foreach ($rows as $r) {
+                $stockByVariant[(int) $r->variant_id] = max(0.0, (float) $r->avail);
+            }
+        }
+
+        $currency = \App\Models\BusinessProfile::current()->default_currency ?: 'USD';
+        $prefix = $currency === 'USD' ? 'US$' : $currency;
+        $out = [];
+
+        foreach ($products as $p) {
+            $sortedImgs = $p->images->sortBy(fn ($im) => [$im->is_primary ? 0 : 1, $im->sort_order, $im->id]);
+            $thumbUrl = null;
+            $largeUrl = null;
+            foreach ($sortedImgs as $im) {
+                $renditions = $im->asset?->renditions?->keyBy('rendition');
+                $rCard = $renditions?->get('card') ?: $renditions?->get('thumb') ?: $renditions?->get('detail');
+                $rDetail = $renditions?->get('detail') ?: $rCard;
+                if ($rCard && $thumbUrl === null) {
+                    $thumbUrl = $storage->url($rCard);
+                    $largeUrl = $rDetail ? $storage->url($rDetail) : $thumbUrl;
+                }
+            }
+
+            $totalAvail = 0.0;
+            $minPrice = null;
+            $variants = [];
+            foreach ($p->variants as $v) {
+                $avail = $p->track_stock ? ($stockByVariant[$v->id] ?? 0.0) : 999.0;
+                $totalAvail += $avail;
+                $priceFloat = (float) $v->sale_price;
+                if ($minPrice === null || $priceFloat < $minPrice) {
+                    $minPrice = $priceFloat;
+                }
+                $label = $v->attributeValues->map(fn ($av) => trim((string) $av->value))->filter()->implode(' / ');
+                $variants[] = [
+                    'id' => $v->id,
+                    'sku' => $v->sku,
+                    'label' => $label ?: 'Única',
+                    'price' => $prefix.' '.number_format($priceFloat, 2, '.', ','),
+                    'available' => $p->track_stock ? (int) floor($avail) : null,
+                    'in_stock' => ! $p->track_stock || $avail >= 1,
+                ];
+            }
+
+            $code = 'K-'.$p->id;
+            $out[$code] = [
+                'id' => $p->id,
+                'code' => $code,
+                'name' => $p->name,
+                'category' => $p->category?->name ?: 'General',
+                'price' => $prefix.' '.number_format((float) ($minPrice ?? 0), 2, '.', ','),
+                'available' => $p->track_stock ? (int) floor($totalAvail) : null,
+                'in_stock' => ! $p->track_stock || $totalAvail >= 1,
+                'image_url' => $thumbUrl,
+                'large_url' => $largeUrl ?: $thumbUrl,
+                'variants' => $variants,
+            ];
+        }
+
+        return response()->json(['data' => $out]);
+    }
+
     public function media(Request $request, StoreContext $context, WhatsAppInboxService $inbox)
     {
         $file = $inbox->fetchMessageMedia($context->store()->id, (int) $request->route('message'));

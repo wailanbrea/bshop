@@ -50,7 +50,9 @@ class PublicCatalogController extends Controller
             }
         }
 
-        $currency = BusinessProfile::current()->default_currency ?: 'USD';
+        $profile = BusinessProfile::current();
+        $displayName = trim((string) ($profile->name ?: $profile->legal_name ?: $store->name));
+        $currency = $profile->default_currency ?: 'USD';
         $currencyPrefix = $currency === 'USD' ? 'US$' : $currency;
         $wa = $waConfig->status(false, $store->id);
         $rawWaPhone = (string) ($wa['display_phone'] ?? $store->phone ?? '');
@@ -144,6 +146,7 @@ class PublicCatalogController extends Controller
 
         return view('public-catalog', [
             'store' => $store,
+            'displayName' => $displayName,
             'accent' => $accent,
             'logoUri' => $logoUri,
             'currencyPrefix' => $currencyPrefix,
