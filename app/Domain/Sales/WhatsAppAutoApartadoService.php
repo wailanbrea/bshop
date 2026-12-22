@@ -752,7 +752,27 @@ final class WhatsAppAutoApartadoService
             ? DB::table('stock_balances')->where('warehouse_id', $warehouse->id)->whereIn('variant_id', $variantIds)->get(['variant_id', 'on_hand', 'reserved'])->keyBy('variant_id')
             : collect();
 
-        return $rows->map(function ($r) use ($stockRows) {
+        $productIds = $rows->pluck('product_id')->filter()->unique()->values()->all();
+        $imagesByProduct = [];
+        if ($productIds) {
+            $storage = app(\App\Domain\Media\ObjectStorage::class);
+            $productsWithImgs = Product::whereIn('id', $productIds)
+                ->with(['images.asset.renditions'])
+                ->get(['id']);
+            foreach ($productsWithImgs as $prod) {
+                $sortedImgs = $prod->images->sortBy(fn ($im) => [$im->is_primary ? 0 : 1, $im->sort_order, $im->id]);
+                foreach ($sortedImgs as $im) {
+                    $renditions = $im->asset?->renditions?->keyBy('rendition');
+                    $r = $renditions?->get('card') ?: $renditions?->get('thumb') ?: $renditions?->get('detail');
+                    if ($r) {
+                        $imagesByProduct[(int) $prod->id] = $storage->url($r);
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $rows->map(function ($r) use ($stockRows, $imagesByProduct) {
             $b = $stockRows->get($r->variant_id);
             $avail = $b ? max(0, (int) floor((float) bcsub((string) $b->on_hand, (string) $b->reserved, 4))) : 0;
 
@@ -767,6 +787,7 @@ final class WhatsAppAutoApartadoService
                 'variant_id' => (int) $r->variant_id,
                 'product_name' => $r->product_name,
                 'variant_label' => $r->variant_label,
+                'image_url' => $imagesByProduct[(int) $r->product_id] ?? null,
                 'quantity' => (int) $r->quantity,
                 'unit_price' => bcadd((string) $r->unit_price, '0', 2),
                 'line_total' => bcadd((string) $r->line_total, '0', 2),

@@ -85,6 +85,7 @@ type PendingDepositRequest = {
     product_name: string;
     variant_sku: string;
     variant_label: string;
+    image_url?: string | null;
     quantity: string;
     unit_price: string;
     required_deposit: string;
@@ -1576,6 +1577,16 @@ defineExpose({ openConversation, reload: loadConversations });
                                 @change="toggleBatchItem(req.id)"
                             />
                         </label>
+                        <img
+                            v-if="req.image_url"
+                            :src="req.image_url"
+                            :alt="req.product_name"
+                            class="wa-batch-thumb"
+                            loading="lazy"
+                        />
+                        <span v-else class="wa-batch-thumb wa-batch-ph">
+                            {{ (req.product_name || 'K').slice(0, 1).toUpperCase() }}
+                        </span>
                         <div class="wa-deposit-info">
                             <strong>{{ req.product_name }} <span v-if="req.variant_label">({{ req.variant_label }})</span></strong>
                             <div class="wa-deposit-meta">
@@ -2724,9 +2735,25 @@ defineExpose({ openConversation, reload: loadConversations });
 }
 .wa-batch-row {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto 58px minmax(0, 1fr) auto;
     align-items: center;
     gap: 12px;
+}
+.wa-batch-thumb {
+    width: 58px;
+    height: 58px;
+    border-radius: 10px;
+    object-fit: cover;
+    background: #f3ebe0;
+    border: 1px solid #eadfce;
+    display: block;
+}
+.wa-batch-ph {
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    font-size: 1.2rem;
+    color: #9b7a3f;
 }
 .wa-batch-row.unchecked {
     opacity: 0.58;
