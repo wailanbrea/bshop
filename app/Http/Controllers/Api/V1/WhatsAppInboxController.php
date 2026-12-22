@@ -143,6 +143,31 @@ class WhatsAppInboxController extends Controller
         ]);
     }
 
+    public function confirmRequestsBatch(Request $request, StoreContext $context, \App\Domain\Sales\WhatsAppAutoApartadoService $autoApartado)
+    {
+        $data = $request->validate([
+            'request_ids' => ['required', 'array', 'min:1', 'max:30'],
+            'request_ids.*' => ['integer', 'min:1'],
+            'deposit_amount' => ['nullable', 'numeric', 'min:0'],
+            'shipping' => ['nullable', 'numeric', 'min:0', 'max:9999.99'],
+            'payment_method' => ['nullable', 'string', 'max:40'],
+            'mark_trusted' => ['nullable', 'boolean'],
+        ]);
+
+        return response()->json([
+            'data' => $autoApartado->confirmPendingRequestsBatch(
+                $context,
+                (int) $request->route('conversation'),
+                $data['request_ids'],
+                $request->user(),
+                isset($data['deposit_amount']) ? (string) $data['deposit_amount'] : null,
+                array_key_exists('shipping', $data) && $data['shipping'] !== null ? (string) $data['shipping'] : '10.00',
+                (string) ($data['payment_method'] ?? 'zelle'),
+                (bool) ($data['mark_trusted'] ?? false),
+            ),
+        ]);
+    }
+
     public function cancelRequest(Request $request, StoreContext $context, \App\Domain\Sales\WhatsAppAutoApartadoService $autoApartado)
     {
         $autoApartado->cancelPendingRequest($context->store()->id, (int) $request->route('reservationRequest'));

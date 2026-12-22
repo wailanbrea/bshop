@@ -285,6 +285,62 @@ function stockClass(p: { in_stock: boolean; available: number | null }): string 
 }
 const pendingRequests = ref<PendingDepositRequest[]>([]);
 const depositStripOpen = ref(false);
+const batchSelectedIds = ref<number[]>([]);
+const batchDeposit = ref('0.00');
+const batchShipping = ref('10.00');
+const batchTrust = ref(false);
+const batchBusy = ref(false);
+
+const batchSelectedRows = computed(() =>
+    pendingRequests.value.filter((r) => r.in_stock && batchSelectedIds.value.includes(r.id))
+);
+const batchSubtotal = computed(() =>
+    batchSelectedRows.value.reduce((acc, r) => acc + Number(r.unit_price || 0) * Number(r.quantity || 1), 0)
+);
+const batchTotal = computed(() =>
+    batchSubtotal.value + Math.max(0, Number(batchShipping.value || 0) || 0)
+);
+
+function toggleBatchItem(id: number) {
+    if (batchSelectedIds.value.includes(id)) {
+        batchSelectedIds.value = batchSelectedIds.value.filter((x) => x !== id);
+    } else {
+        batchSelectedIds.value = [...batchSelectedIds.value, id];
+    }
+}
+
+async function confirmBatchDepositRequests() {
+    if (!root.value || !selectedId.value || batchBusy.value || !batchSelectedRows.value.length || !canSend.value) return;
+    batchBusy.value = true;
+    error.value = '';
+    reqNotice.value = '';
+    try {
+        const ids = batchSelectedRows.value.map((r) => r.id);
+        const rawDep = batchDeposit.value.trim();
+        const rawShip = batchShipping.value.trim();
+        const res = (
+            await api.post(`${root.value}/conversations/${selectedId.value}/reservation-requests/confirm-batch`, {
+                request_ids: ids,
+                deposit_amount: rawDep !== '' ? rawDep : '0.00',
+                shipping: rawShip !== '' ? rawShip : '10.00',
+                payment_method: 'zelle',
+                mark_trusted: batchTrust.value,
+            })
+        ).data.data;
+        const confirmedCount = Array.isArray(res.confirmed) ? res.confirmed.length : 0;
+        const skippedCount = Array.isArray(res.skipped) ? res.skipped.length : 0;
+        pendingRequests.value = pendingRequests.value.filter((x) => !ids.includes(x.id));
+        batchSelectedIds.value = batchSelectedIds.value.filter((x) => !ids.includes(x));
+        reqNotice.value = `✓ Pedido confirmado: Apartado #${res.basket_number} con ${confirmedCount} artículo(s) · Shipping: US$ ${res.shipping_total}.${skippedCount ? ` Omitidos: ${res.skipped.join(', ')}.` : ''}`;
+        if (!pendingRequests.value.length) depositStripOpen.value = false;
+        await openConversation(selectedId.value, true);
+        await loadConversations(true);
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        batchBusy.value = false;
+    }
+}
 const reqBusyId = ref<number | null>(null);
 const reqDepositById = ref<Record<number, string>>({});
 const reqTrustById = ref<Record<number, boolean>>({});
@@ -504,10 +560,15 @@ async function loadPendingRequests(conversationId: number) {
         ).data.data || [];
         if (selectedId.value !== conversationId) return;
         pendingRequests.value = rows;
+        batchSelectedIds.value = rows.filter((r) => r.in_stock).map((r) => r.id);
         for (const r of rows) {
             if (reqDepositById.value[r.id] === undefined) {
                 reqDepositById.value[r.id] = r.required_deposit;
             }
+        }
+        if (rows.length && (batchDeposit.value === '0.00' || batchDeposit.value === '')) {
+            const firstDep = Number(rows[0].required_deposit || 0);
+            if (firstDep > 0) batchDeposit.value = firstDep.toFixed(2);
         }
     } catch {
         // Non-blocking
@@ -549,7 +610,9 @@ async function cancelDepositRequest(req: PendingDepositRequest) {
     try {
         await api.post(`${root.value}/reservation-requests/${req.id}/cancel`);
         pendingRequests.value = pendingRequests.value.filter((x) => x.id !== req.id);
-        reqNotice.value = `Solicitud de ${req.product_name} descartada (el stock nunca se bloqueó).`;
+        batchSelectedIds.value = batchSelectedIds.value.filter((x) => x !== req.id);
+        reqNotice.value = `Solicitud de ${req.product_name} quitada del pedido (el stock nunca se bloqueó).`;
+        if (!pendingRequests.value.length) depositStripOpen.value = false;
     } catch (e) {
         error.value = errorMessage(e);
     } finally {
@@ -1504,48 +1567,63 @@ defineExpose({ openConversation, reload: loadConversations });
                     <button type="button" class="wa-prod-modal-close" aria-label="Cerrar" @click="depositStripOpen = false">×</button>
                 </header>
                 <div class="wa-deposit-modal-body">
-                    <div v-for="req in pendingRequests" :key="req.id" class="wa-deposit-card">
+                    <div v-for="req in pendingRequests" :key="req.id" class="wa-deposit-card wa-batch-row" :class="{ unchecked: !batchSelectedIds.includes(req.id) || !req.in_stock }">
+                        <label class="wa-batch-check">
+                            <input
+                                type="checkbox"
+                                :checked="batchSelectedIds.includes(req.id) && req.in_stock"
+                                :disabled="!req.in_stock || batchBusy || reqBusyId === req.id"
+                                @change="toggleBatchItem(req.id)"
+                            />
+                        </label>
                         <div class="wa-deposit-info">
                             <strong>{{ req.product_name }} <span v-if="req.variant_label">({{ req.variant_label }})</span></strong>
                             <div class="wa-deposit-meta">
                                 <span>SKU: {{ req.variant_sku }}</span>
                                 <span class="wa-nowrap">Precio: US$ {{ req.unit_price }}</span>
-                                <span class="wa-nowrap">Depósito: <strong>US$ {{ req.required_deposit }}</strong></span>
                                 <span :class="req.in_stock ? 'wa-stock-ok' : 'wa-stock-out'">
                                     {{ req.in_stock ? (req.available_stock !== null ? `Disponible: ${req.available_stock}` : 'Disponible') : 'Sin stock ahora' }}
                                 </span>
                             </div>
                         </div>
-                        <div class="wa-deposit-controls">
-                            <label class="wa-deposit-amt">
-                                <span>Abono recibido (US$)</span>
-                                <input v-model="reqDepositById[req.id]" type="number" min="0" step="0.01" inputmode="decimal" :disabled="reqBusyId === req.id" />
-                            </label>
-                            <label class="wa-deposit-trust">
-                                <input v-model="reqTrustById[req.id]" type="checkbox" :disabled="reqBusyId === req.id" />
-                                <span>Clienta de confianza</span>
-                            </label>
-                            <div class="wa-deposit-btns">
-                                <button
-                                    type="button"
-                                    class="button primary wa-deposit-confirm"
-                                    :disabled="reqBusyId === req.id || !req.in_stock"
-                                    @click="confirmDepositRequest(req)"
-                                >
-                                    {{ reqBusyId === req.id ? 'Confirmando…' : '✓ Confirmar y apartar' }}
-                                </button>
-                                <button
-                                    type="button"
-                                    class="button secondary wa-deposit-cancel"
-                                    :disabled="reqBusyId === req.id"
-                                    @click="cancelDepositRequest(req)"
-                                >
-                                    Descartar
-                                </button>
-                            </div>
-                        </div>
+                        <button
+                            type="button"
+                            class="button secondary wa-deposit-cancel"
+                            :disabled="reqBusyId === req.id || batchBusy"
+                            @click="cancelDepositRequest(req)"
+                        >
+                            Quitar
+                        </button>
                     </div>
                 </div>
+                <footer class="wa-deposit-modal-foot">
+                    <div class="wa-batch-fields">
+                        <label class="wa-deposit-amt">
+                            <span>Abono recibido (US$)</span>
+                            <input v-model="batchDeposit" type="number" min="0" step="0.01" inputmode="decimal" :disabled="batchBusy" />
+                        </label>
+                        <label class="wa-deposit-amt">
+                            <span>Shipping (US$)</span>
+                            <input v-model="batchShipping" type="number" min="0" step="0.50" inputmode="decimal" :disabled="batchBusy" />
+                        </label>
+                        <label class="wa-deposit-trust">
+                            <input v-model="batchTrust" type="checkbox" :disabled="batchBusy" />
+                            <span>Clienta de confianza</span>
+                        </label>
+                    </div>
+                    <div class="wa-batch-summary">
+                        <span>Artículos: <strong>US$ {{ batchSubtotal.toFixed(2) }}</strong> + Shipping: <strong>US$ {{ (Math.max(0, Number(batchShipping || 0) || 0)).toFixed(2) }}</strong></span>
+                        <strong class="wa-batch-total">Total: US$ {{ batchTotal.toFixed(2) }}</strong>
+                    </div>
+                    <button
+                        type="button"
+                        class="button primary wa-deposit-confirm wa-batch-confirm-btn"
+                        :disabled="batchBusy || !batchSelectedRows.length"
+                        @click="confirmBatchDepositRequests"
+                    >
+                        {{ batchBusy ? 'Confirmando pedido…' : `✓ Confirmar y apartar (${batchSelectedRows.length})` }}
+                    </button>
+                </footer>
             </div>
         </div>
 
@@ -2639,10 +2717,65 @@ defineExpose({ openConversation, reload: loadConversations });
     color: #92400e;
 }
 .wa-deposit-modal-body {
-    padding: 16px 18px 20px;
+    padding: 16px 18px;
     overflow-y: auto;
     display: grid;
+    gap: 10px;
+}
+.wa-batch-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
     gap: 12px;
+}
+.wa-batch-row.unchecked {
+    opacity: 0.58;
+    background: #f9fafb;
+}
+.wa-batch-check {
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+}
+.wa-batch-check input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    cursor: pointer;
+}
+.wa-deposit-modal-foot {
+    padding: 14px 18px 18px;
+    background: #fffbeb;
+    border-top: 1px solid #fde68a;
+    display: grid;
+    gap: 12px;
+}
+.wa-batch-fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px 16px;
+}
+.wa-batch-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.84rem;
+    color: #514335;
+}
+.wa-batch-total {
+    font-size: 1.05rem;
+    color: #92400e;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+.wa-batch-confirm-btn {
+    width: 100%;
+    min-height: 44px;
+    font-size: 0.92rem;
+    font-weight: 800;
 }
 .wa-deposit-body {
     display: grid;

@@ -1004,6 +1004,140 @@ final class WhatsAppAutoApartadoService
         ];
     }
 
+    /**
+     * Confirms multiple pending deposit requests together in a single Apartado with one shipping fee,
+     * one deposit payment, and one consolidated WhatsApp confirmation message.
+     *
+     * @param  array<int, int>  $requestIds
+     * @return array{order_id: int, basket_number: string, shipping_total: string, confirmed: array<int, string>, skipped: array<int, string>}
+     */
+    public function confirmPendingRequestsBatch(
+        StoreContext $context,
+        int $conversationId,
+        array $requestIds,
+        User $actor,
+        ?string $depositAmount = null,
+        ?string $shipping = '10.00',
+        string $paymentMethod = 'zelle',
+        bool $markTrusted = false,
+    ): array {
+        $storeId = $context->store()->id;
+        $ids = array_values(array_unique(array_filter(array_map('intval', $requestIds))));
+        abort_unless(count($ids) > 0, 422, 'Selecciona al menos una solicitud para confirmar.');
+
+        $rows = DB::table('whatsapp_reservation_requests')
+            ->where('store_id', $storeId)
+            ->where('conversation_id', $conversationId)
+            ->whereIn('id', $ids)
+            ->where('status', 'pending_deposit')
+            ->orderBy('id')
+            ->get();
+        abort_unless($rows->isNotEmpty(), 409, 'No hay solicitudes pendientes válidas para confirmar.');
+
+        $warehouse = Warehouse::where('store_id', $storeId)->where('is_active', true)->orderBy('id')->first();
+        abort_unless($warehouse !== null, 409, 'No hay almacén activo en esta sucursal.');
+
+        $first = $rows->first();
+        $customer = $first->customer_id
+            ? Customer::where('store_id', $storeId)->find($first->customer_id)
+            : null;
+        if (! $customer) {
+            $customer = $this->findOrCreateCustomer($storeId, $conversationId, (string) $first->wa_phone, $first->customer_name);
+        }
+
+        if ($markTrusted && ! $customer->allow_reservation_without_deposit) {
+            $customer->allow_reservation_without_deposit = true;
+            $customer->lock_version++;
+            $customer->save();
+        }
+
+        $seed = 'confirm-batch:'.$conversationId.':'.implode('-', $rows->pluck('id')->all());
+        $orderModel = $this->findOrCreateOpenBasket($context, $storeId, $warehouse->id, $customer->id, $actor, $seed);
+        $shippingValue = $shipping !== null && is_numeric($shipping)
+            ? number_format(max(0, (float) $shipping), 2, '.', '')
+            : '10.00';
+
+        $confirmed = [];
+        $skipped = [];
+        $savedOrder = null;
+
+        foreach ($rows as $req) {
+            $variant = ProductVariant::with('product')->where('id', $req->variant_id)->where('is_active', true)->first();
+            if (! $variant || ! $variant->product || $variant->product->status !== 'active') {
+                $skipped[] = "{$req->product_name} (inactivo)";
+
+                continue;
+            }
+
+            $avail = $this->availableStockMap($warehouse->id, collect([$variant]), (bool) $variant->product->track_stock)[$variant->id] ?? 0;
+            if ($variant->product->track_stock && $avail < (int) $req->quantity) {
+                DB::table('whatsapp_reservation_requests')->where('id', $req->id)->update([
+                    'status' => 'out_of_stock',
+                    'updated_at' => now(),
+                ]);
+                $skipped[] = "{$req->product_name} (sin stock)";
+
+                continue;
+            }
+
+            try {
+                $savedOrder = $this->addVariantToBasket($context, $orderModel, (int) $req->variant_id, (int) $req->quantity, $actor, "{$seed}:{$req->id}", $shippingValue);
+                DB::table('whatsapp_reservation_requests')->where('id', $req->id)->update([
+                    'status' => 'confirmed',
+                    'confirmed_order_id' => (int) $savedOrder['id'],
+                    'confirmed_by_user_id' => $actor->id,
+                    'confirmed_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                $confirmed[] = $req->product_name.($req->variant_label ? " ({$req->variant_label})" : '')." × {$req->quantity}";
+            } catch (\Throwable $e) {
+                $skipped[] = "{$req->product_name} ({$e->getMessage()})";
+            }
+        }
+
+        if ($confirmed && $savedOrder) {
+            $paidFloat = $depositAmount !== null && is_numeric($depositAmount) ? (float) $depositAmount : 0.0;
+            if ($paidFloat > 0) {
+                $normalizedMethod = $paymentMethod === 'transfer' ? 'bank_transfer' : ($paymentMethod ?: 'zelle');
+                try {
+                    app(SalesService::class)->change($context, (int) $savedOrder['id'], 'payment', [
+                        'request_key' => $this->deterministicUuid('confirm-batch-pay:'.$seed),
+                        'version' => (int) $savedOrder['lock_version'],
+                        'amount' => number_format($paidFloat, 2, '.', ''),
+                        'payment_method' => $normalizedMethod,
+                    ], $actor);
+                } catch (\Throwable) {
+                    // Payment can be adjusted manually if needed.
+                }
+            }
+
+            if (Schema::hasColumn('whatsapp_conversations', 'crm_stage')) {
+                DB::table('whatsapp_conversations')
+                    ->where('id', $conversationId)
+                    ->whereIn('crm_stage', ['new', 'quoting'])
+                    ->update(['crm_stage' => 'reserved', 'updated_at' => now()]);
+            }
+
+            $currency = ($savedOrder['currency'] ?? 'USD') === 'USD' ? 'US$' : (string) ($savedOrder['currency'] ?? 'USD');
+            $grandTotal = number_format((float) ($savedOrder['grand_total'] ?? 0), 2, '.', ',');
+            $basketNo = $savedOrder['basket_number'] ?: ('#'.$savedOrder['id']);
+            $bullets = implode("\n", array_map(fn ($line) => "• {$line}", $confirmed));
+            $shipLine = (float) $shippingValue > 0 ? "\n🚚 Shipping: *{$currency} ".number_format((float) $shippingValue, 2, '.', ',').'*' : '';
+            $confirmMsg = "✅ *¡Pedido confirmado!* Tus artículos ya quedaron reservados en tu *Apartado #{$basketNo}*:\n{$bullets}{$shipLine}\n\n🧾 Total de tu apartado: *{$currency} {$grandTotal}*";
+            $this->inbox->sendAutomatedReply($storeId, $conversationId, (string) $first->wa_phone, $confirmMsg);
+        }
+
+        $orderModel->refresh();
+
+        return [
+            'order_id' => (int) ($savedOrder['id'] ?? $orderModel->id),
+            'basket_number' => (string) (($savedOrder['basket_number'] ?? null) ?: ($orderModel->basket_number ?: $orderModel->id)),
+            'shipping_total' => number_format((float) ($savedOrder['shipping_total'] ?? $orderModel->shipping_total), 2, '.', ''),
+            'confirmed' => $confirmed,
+            'skipped' => $skipped,
+        ];
+    }
+
     public function cancelPendingRequest(int $storeId, int $requestId): void
     {
         $updated = DB::table('whatsapp_reservation_requests')

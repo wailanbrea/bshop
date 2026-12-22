@@ -237,6 +237,7 @@ Route::middleware(['auth:sanctum', 'active', 'auth.session'])->group(function ()
             Route::get('whatsapp/inbox/messages/{message}/media', [WhatsAppInboxController::class, 'media'])->whereNumber('message')->middleware('can:sales.view');
             Route::get('whatsapp/inbox/catalog-preview', [WhatsAppInboxController::class, 'catalogPreview'])->middleware('can:sales.view');
             Route::post('whatsapp/inbox/conversations/{conversation}/messages/{message}/apartado', [WhatsAppInboxController::class, 'createApartadoFromMessage'])->whereNumber(['conversation', 'message'])->middleware(['can:sales.create', 'throttle:20,1']);
+            Route::post('whatsapp/inbox/conversations/{conversation}/reservation-requests/confirm-batch', [WhatsAppInboxController::class, 'confirmRequestsBatch'])->whereNumber('conversation')->middleware(['can:sales.create', 'throttle:20,1']);
             Route::post('whatsapp/inbox/tags', [WhatsAppInboxController::class, 'createTag'])->middleware('can:sales.create');
             Route::delete('whatsapp/inbox/tags/{tag}', [WhatsAppInboxController::class, 'deleteTag'])->whereNumber('tag')->middleware('can:sales.create');
             Route::post('whatsapp/inbox/quick-replies', [WhatsAppInboxController::class, 'upsertQuickReply'])->middleware('can:sales.create');
