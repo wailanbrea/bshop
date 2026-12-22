@@ -284,6 +284,7 @@ function stockClass(p: { in_stock: boolean; available: number | null }): string 
     return 'ok';
 }
 const pendingRequests = ref<PendingDepositRequest[]>([]);
+const depositStripOpen = ref(false);
 const reqBusyId = ref<number | null>(null);
 const reqDepositById = ref<Record<number, string>>({});
 const reqTrustById = ref<Record<number, boolean>>({});
@@ -1256,49 +1257,52 @@ defineExpose({ openConversation, reload: loadConversations });
 
                     <!-- Solicitudes pendientes de depósito (no reservan stock hasta confirmar) -->
                     <div v-if="reqNotice" class="wa-deposit-notice" role="status">{{ reqNotice }}</div>
-                    <div v-if="pendingRequests.length && canSend" class="wa-deposit-strip" aria-label="Solicitudes pendientes de depósito">
-                        <div class="wa-deposit-head">
+                    <div v-if="pendingRequests.length && canSend" class="wa-deposit-strip" :class="{ collapsed: !depositStripOpen }" aria-label="Solicitudes pendientes de depósito">
+                        <button type="button" class="wa-deposit-head wa-deposit-toggle" @click="depositStripOpen = !depositStripOpen">
                             <strong>⏳ {{ pendingRequests.length }} {{ pendingRequests.length === 1 ? 'solicitud pendiente de depósito' : 'solicitudes pendientes de depósito' }}</strong>
-                            <span>El inventario sigue disponible hasta que confirmes el pago</span>
-                        </div>
-                        <div v-for="req in pendingRequests" :key="req.id" class="wa-deposit-card">
-                            <div class="wa-deposit-info">
-                                <strong>{{ req.product_name }} <span v-if="req.variant_label">({{ req.variant_label }})</span></strong>
-                                <div class="wa-deposit-meta">
-                                    <span>SKU: {{ req.variant_sku }}</span>
-                                    <span class="wa-nowrap">Precio: US$ {{ req.unit_price }}</span>
-                                    <span class="wa-nowrap">Depósito: <strong>US$ {{ req.required_deposit }}</strong></span>
-                                    <span :class="req.in_stock ? 'wa-stock-ok' : 'wa-stock-out'">
-                                        {{ req.in_stock ? (req.available_stock !== null ? `Disponible: ${req.available_stock}` : 'Disponible') : 'Sin stock ahora' }}
-                                    </span>
+                            <span class="wa-deposit-toggle-pill">{{ depositStripOpen ? 'Ocultar ▲' : `Ver y confirmar (${pendingRequests.length}) ▾` }}</span>
+                        </button>
+                        <div v-if="depositStripOpen" class="wa-deposit-body">
+                            <span class="wa-deposit-sub">El inventario sigue disponible hasta que confirmes el pago</span>
+                            <div v-for="req in pendingRequests" :key="req.id" class="wa-deposit-card">
+                                <div class="wa-deposit-info">
+                                    <strong>{{ req.product_name }} <span v-if="req.variant_label">({{ req.variant_label }})</span></strong>
+                                    <div class="wa-deposit-meta">
+                                        <span>SKU: {{ req.variant_sku }}</span>
+                                        <span class="wa-nowrap">Precio: US$ {{ req.unit_price }}</span>
+                                        <span class="wa-nowrap">Depósito: <strong>US$ {{ req.required_deposit }}</strong></span>
+                                        <span :class="req.in_stock ? 'wa-stock-ok' : 'wa-stock-out'">
+                                            {{ req.in_stock ? (req.available_stock !== null ? `Disponible: ${req.available_stock}` : 'Disponible') : 'Sin stock ahora' }}
+                                        </span>
+                                    </div>
                                 </div>
-                            </div>
-                            <div class="wa-deposit-controls">
-                                <label class="wa-deposit-amt">
-                                    <span>Abono recibido (US$)</span>
-                                    <input v-model="reqDepositById[req.id]" type="number" min="0" step="0.01" inputmode="decimal" :disabled="reqBusyId === req.id" />
-                                </label>
-                                <label class="wa-deposit-trust">
-                                    <input v-model="reqTrustById[req.id]" type="checkbox" :disabled="reqBusyId === req.id" />
-                                    <span>Clienta de confianza</span>
-                                </label>
-                                <div class="wa-deposit-btns">
-                                    <button
-                                        type="button"
-                                        class="button primary wa-deposit-confirm"
-                                        :disabled="reqBusyId === req.id || !req.in_stock"
-                                        @click="confirmDepositRequest(req)"
-                                    >
-                                        {{ reqBusyId === req.id ? 'Confirmando…' : '✓ Confirmar y apartar' }}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        class="button secondary wa-deposit-cancel"
-                                        :disabled="reqBusyId === req.id"
-                                        @click="cancelDepositRequest(req)"
-                                    >
-                                        Descartar
-                                    </button>
+                                <div class="wa-deposit-controls">
+                                    <label class="wa-deposit-amt">
+                                        <span>Abono recibido (US$)</span>
+                                        <input v-model="reqDepositById[req.id]" type="number" min="0" step="0.01" inputmode="decimal" :disabled="reqBusyId === req.id" />
+                                    </label>
+                                    <label class="wa-deposit-trust">
+                                        <input v-model="reqTrustById[req.id]" type="checkbox" :disabled="reqBusyId === req.id" />
+                                        <span>Clienta de confianza</span>
+                                    </label>
+                                    <div class="wa-deposit-btns">
+                                        <button
+                                            type="button"
+                                            class="button primary wa-deposit-confirm"
+                                            :disabled="reqBusyId === req.id || !req.in_stock"
+                                            @click="confirmDepositRequest(req)"
+                                        >
+                                            {{ reqBusyId === req.id ? 'Confirmando…' : '✓ Confirmar y apartar' }}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="button secondary wa-deposit-cancel"
+                                            :disabled="reqBusyId === req.id"
+                                            @click="cancelDepositRequest(req)"
+                                        >
+                                            Descartar
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -2548,13 +2552,52 @@ defineExpose({ openConversation, reload: loadConversations });
     font-weight: 600;
 }
 .wa-deposit-strip {
-    margin: 8px 14px 4px;
-    padding: 10px 12px;
+    margin: 6px 14px 4px;
+    padding: 8px 12px;
     border-radius: 12px;
     background: #fffbeb;
     border: 1px solid #fde68a;
     display: grid;
     gap: 8px;
+}
+.wa-deposit-strip.collapsed {
+    padding: 7px 12px;
+}
+.wa-deposit-toggle {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    text-align: left;
+    color: #92400e;
+    font-size: 0.84rem;
+}
+.wa-deposit-toggle-pill {
+    background: #fef3c7;
+    border: 1px solid #fcd34d;
+    color: #92400e;
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+.wa-deposit-body {
+    display: grid;
+    gap: 8px;
+    max-height: 280px;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+.wa-deposit-sub {
+    font-size: 0.75rem;
+    color: #92400e;
 }
 .wa-deposit-head {
     display: flex;
@@ -2610,12 +2653,21 @@ defineExpose({ openConversation, reload: loadConversations });
 }
 .wa-deposit-trust {
     display: inline-flex;
+    flex-direction: row;
     align-items: center;
-    gap: 6px;
+    gap: 7px;
     font-size: 0.78rem;
+    font-weight: 600;
     color: #374151;
     min-height: 34px;
     cursor: pointer;
+    white-space: nowrap;
+}
+.wa-deposit-trust input[type="checkbox"] {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    margin: 0;
 }
 .wa-deposit-btns {
     display: flex;
