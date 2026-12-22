@@ -1257,55 +1257,11 @@ defineExpose({ openConversation, reload: loadConversations });
 
                     <!-- Solicitudes pendientes de depósito (no reservan stock hasta confirmar) -->
                     <div v-if="reqNotice" class="wa-deposit-notice" role="status">{{ reqNotice }}</div>
-                    <div v-if="pendingRequests.length && canSend" class="wa-deposit-strip" :class="{ collapsed: !depositStripOpen }" aria-label="Solicitudes pendientes de depósito">
-                        <button type="button" class="wa-deposit-head wa-deposit-toggle" @click="depositStripOpen = !depositStripOpen">
+                    <div v-if="pendingRequests.length && canSend" class="wa-deposit-strip collapsed" aria-label="Solicitudes pendientes de depósito">
+                        <button type="button" class="wa-deposit-head wa-deposit-toggle" @click="depositStripOpen = true">
                             <strong>⏳ {{ pendingRequests.length }} {{ pendingRequests.length === 1 ? 'solicitud pendiente de depósito' : 'solicitudes pendientes de depósito' }}</strong>
-                            <span class="wa-deposit-toggle-pill">{{ depositStripOpen ? 'Ocultar ▲' : `Ver y confirmar (${pendingRequests.length}) ▾` }}</span>
+                            <span class="wa-deposit-toggle-pill">Ver y confirmar ({{ pendingRequests.length }})</span>
                         </button>
-                        <div v-if="depositStripOpen" class="wa-deposit-body">
-                            <span class="wa-deposit-sub">El inventario sigue disponible hasta que confirmes el pago</span>
-                            <div v-for="req in pendingRequests" :key="req.id" class="wa-deposit-card">
-                                <div class="wa-deposit-info">
-                                    <strong>{{ req.product_name }} <span v-if="req.variant_label">({{ req.variant_label }})</span></strong>
-                                    <div class="wa-deposit-meta">
-                                        <span>SKU: {{ req.variant_sku }}</span>
-                                        <span class="wa-nowrap">Precio: US$ {{ req.unit_price }}</span>
-                                        <span class="wa-nowrap">Depósito: <strong>US$ {{ req.required_deposit }}</strong></span>
-                                        <span :class="req.in_stock ? 'wa-stock-ok' : 'wa-stock-out'">
-                                            {{ req.in_stock ? (req.available_stock !== null ? `Disponible: ${req.available_stock}` : 'Disponible') : 'Sin stock ahora' }}
-                                        </span>
-                                    </div>
-                                </div>
-                                <div class="wa-deposit-controls">
-                                    <label class="wa-deposit-amt">
-                                        <span>Abono recibido (US$)</span>
-                                        <input v-model="reqDepositById[req.id]" type="number" min="0" step="0.01" inputmode="decimal" :disabled="reqBusyId === req.id" />
-                                    </label>
-                                    <label class="wa-deposit-trust">
-                                        <input v-model="reqTrustById[req.id]" type="checkbox" :disabled="reqBusyId === req.id" />
-                                        <span>Clienta de confianza</span>
-                                    </label>
-                                    <div class="wa-deposit-btns">
-                                        <button
-                                            type="button"
-                                            class="button primary wa-deposit-confirm"
-                                            :disabled="reqBusyId === req.id || !req.in_stock"
-                                            @click="confirmDepositRequest(req)"
-                                        >
-                                            {{ reqBusyId === req.id ? 'Confirmando…' : '✓ Confirmar y apartar' }}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            class="button secondary wa-deposit-cancel"
-                                            :disabled="reqBusyId === req.id"
-                                            @click="cancelDepositRequest(req)"
-                                        >
-                                            Descartar
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
                     </div>
 
                     </div>
@@ -1528,6 +1484,69 @@ defineExpose({ openConversation, reload: loadConversations });
                     <p class="muted">Elige un chat de la izquierda para leer los mensajes, asignar vendedor, agregar etiquetas o responder.</p>
                 </div>
             </section>
+        </div>
+
+        <!-- Modal amplio de solicitudes pendientes de depósito (no tapa el chat) -->
+        <div
+            v-if="depositStripOpen && pendingRequests.length"
+            class="wa-prod-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Solicitudes pendientes de depósito"
+            @click.self="depositStripOpen = false"
+        >
+            <div class="wa-deposit-modal">
+                <header class="wa-deposit-modal-head">
+                    <div>
+                        <h3>⏳ Solicitudes pendientes ({{ pendingRequests.length }})</h3>
+                        <p>El inventario sigue disponible para otras clientas hasta que confirmes el pago.</p>
+                    </div>
+                    <button type="button" class="wa-prod-modal-close" aria-label="Cerrar" @click="depositStripOpen = false">×</button>
+                </header>
+                <div class="wa-deposit-modal-body">
+                    <div v-for="req in pendingRequests" :key="req.id" class="wa-deposit-card">
+                        <div class="wa-deposit-info">
+                            <strong>{{ req.product_name }} <span v-if="req.variant_label">({{ req.variant_label }})</span></strong>
+                            <div class="wa-deposit-meta">
+                                <span>SKU: {{ req.variant_sku }}</span>
+                                <span class="wa-nowrap">Precio: US$ {{ req.unit_price }}</span>
+                                <span class="wa-nowrap">Depósito: <strong>US$ {{ req.required_deposit }}</strong></span>
+                                <span :class="req.in_stock ? 'wa-stock-ok' : 'wa-stock-out'">
+                                    {{ req.in_stock ? (req.available_stock !== null ? `Disponible: ${req.available_stock}` : 'Disponible') : 'Sin stock ahora' }}
+                                </span>
+                            </div>
+                        </div>
+                        <div class="wa-deposit-controls">
+                            <label class="wa-deposit-amt">
+                                <span>Abono recibido (US$)</span>
+                                <input v-model="reqDepositById[req.id]" type="number" min="0" step="0.01" inputmode="decimal" :disabled="reqBusyId === req.id" />
+                            </label>
+                            <label class="wa-deposit-trust">
+                                <input v-model="reqTrustById[req.id]" type="checkbox" :disabled="reqBusyId === req.id" />
+                                <span>Clienta de confianza</span>
+                            </label>
+                            <div class="wa-deposit-btns">
+                                <button
+                                    type="button"
+                                    class="button primary wa-deposit-confirm"
+                                    :disabled="reqBusyId === req.id || !req.in_stock"
+                                    @click="confirmDepositRequest(req)"
+                                >
+                                    {{ reqBusyId === req.id ? 'Confirmando…' : '✓ Confirmar y apartar' }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="button secondary wa-deposit-cancel"
+                                    :disabled="reqBusyId === req.id"
+                                    @click="cancelDepositRequest(req)"
+                                >
+                                    Descartar
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <!-- Modal de vista previa rápida de producto desde el chat -->
@@ -2587,6 +2606,43 @@ defineExpose({ openConversation, reload: loadConversations });
     padding: 4px 10px;
     border-radius: 999px;
     white-space: nowrap;
+}
+.wa-deposit-modal {
+    position: relative;
+    width: min(680px, 100%);
+    max-height: min(86dvh, 720px);
+    background: #fffdf8;
+    border: 1px solid #f3e4b2;
+    border-radius: 20px;
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.3);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+.wa-deposit-modal-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 18px 54px 14px 20px;
+    background: #fffbeb;
+    border-bottom: 1px solid #fde68a;
+}
+.wa-deposit-modal-head h3 {
+    margin: 0;
+    font-size: 1.08rem;
+    color: #78350f;
+}
+.wa-deposit-modal-head p {
+    margin: 4px 0 0;
+    font-size: 0.8rem;
+    color: #92400e;
+}
+.wa-deposit-modal-body {
+    padding: 16px 18px 20px;
+    overflow-y: auto;
+    display: grid;
+    gap: 12px;
 }
 .wa-deposit-body {
     display: grid;
