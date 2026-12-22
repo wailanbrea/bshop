@@ -152,12 +152,17 @@ class WhatsAppInboxController extends Controller
 
     public function createApartadoFromMessage(Request $request, StoreContext $context, \App\Domain\Sales\WhatsAppAutoApartadoService $autoApartado)
     {
+        $data = $request->validate([
+            'shipping' => ['nullable', 'numeric', 'min:0', 'max:9999.99'],
+        ]);
+
         return response()->json([
             'data' => $autoApartado->createApartadoFromMessage(
                 $context,
                 (int) $request->route('conversation'),
                 (int) $request->route('message'),
                 $request->user(),
+                array_key_exists('shipping', $data) && $data['shipping'] !== null ? (string) $data['shipping'] : '10.00',
             ),
         ]);
     }

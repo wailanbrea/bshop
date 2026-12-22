@@ -659,6 +659,7 @@ final class WhatsAppAutoApartadoService
         int $qty,
         User $actor,
         string $providerMsgId,
+        ?string $shippingOverride = null,
     ): array {
         $order->refresh();
         $existingItems = $order->items()->orderBy('id')->get();
@@ -688,7 +689,7 @@ final class WhatsAppAutoApartadoService
         $baseInput = [
             'version' => (int) $order->lock_version,
             'lines' => $lines,
-            'shipping' => (string) $order->shipping_total,
+            'shipping' => $shippingOverride !== null ? $shippingOverride : (string) $order->shipping_total,
             'discount' => (string) $order->discount_total,
         ];
 
@@ -883,13 +884,14 @@ final class WhatsAppAutoApartadoService
      * Converts a WhatsApp catalog message containing K-XXX lines directly into the customer's
      * active weekly Apartado (one click from the inbox).
      *
-     * @return array{order_id: int, basket_number: string, customer_name: string, added: array<int, string>, skipped: array<int, string>}
+     * @return array{order_id: int, basket_number: string, customer_name: string, shipping_total: string, added: array<int, string>, skipped: array<int, string>}
      */
     public function createApartadoFromMessage(
         StoreContext $context,
         int $conversationId,
         int $messageId,
         User $actor,
+        ?string $shipping = null,
     ): array {
         $storeId = $context->store()->id;
         $conv = DB::table('whatsapp_conversations')
@@ -931,7 +933,11 @@ final class WhatsAppAutoApartadoService
 
         $customer = $this->findOrCreateCustomer($storeId, $conversationId, (string) $conv->wa_phone, $conv->profile_name ?: null);
         $seed = 'msg-apartado:'.$messageId;
-        $order = $this->findOrCreateOpenBasket($context, $storeId, $warehouse->id, $customer->id, $actor, $seed);
+        $orderModel = $this->findOrCreateOpenBasket($context, $storeId, $warehouse->id, $customer->id, $actor, $seed);
+        $savedOrder = null;
+        $shippingValue = $shipping !== null && is_numeric($shipping)
+            ? number_format(max(0, (float) $shipping), 2, '.', '')
+            : '10.00';
 
         $added = [];
         $skipped = [];
@@ -971,7 +977,7 @@ final class WhatsAppAutoApartadoService
             }
 
             try {
-                $order = $this->addVariantToBasket($context, $order, $variant->id, $qty, $actor, "{$seed}:{$idx}");
+                $savedOrder = $this->addVariantToBasket($context, $orderModel, $variant->id, $qty, $actor, "{$seed}:{$idx}", $shippingValue);
                 $lbl = $this->variantLabel($variant);
                 $added[] = "K-{$product->id} {$product->name}".($lbl ? " ({$lbl})" : '');
             } catch (\Throwable $e) {
@@ -986,10 +992,13 @@ final class WhatsAppAutoApartadoService
                 ->update(['crm_stage' => 'reserved', 'updated_at' => now()]);
         }
 
+        $orderModel->refresh();
+
         return [
-            'order_id' => (int) $order['id'],
-            'basket_number' => (string) ($order['basket_number'] ?: $order['id']),
+            'order_id' => (int) ($savedOrder['id'] ?? $orderModel->id),
+            'basket_number' => (string) (($savedOrder['basket_number'] ?? null) ?: ($orderModel->basket_number ?: $orderModel->id)),
             'customer_name' => (string) $customer->name,
+            'shipping_total' => number_format((float) ($savedOrder['shipping_total'] ?? $orderModel->shipping_total), 2, '.', ''),
             'added' => $added,
             'skipped' => $skipped,
         ];

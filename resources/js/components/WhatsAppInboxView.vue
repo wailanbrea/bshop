@@ -227,15 +227,29 @@ function openPreviewModal(prod: CatalogProductPreview) {
 
 const msgApartadoBusyId = ref<number | null>(null);
 const msgApartadoResult = ref<Record<number, { ok: boolean; text: string }>>({});
+const msgShippingById = ref<Record<number, string>>({});
+
+function msgShippingValue(messageId: number): string {
+    return msgShippingById.value[messageId] ?? '10.00';
+}
+
+function setMsgShippingValue(messageId: number, val: string) {
+    msgShippingById.value = { ...msgShippingById.value, [messageId]: val };
+}
 
 async function createApartadoFromMsg(messageId: number) {
     if (!root.value || !selectedId.value || msgApartadoBusyId.value) return;
     msgApartadoBusyId.value = messageId;
+    const rawShipping = msgShippingValue(messageId).trim();
+    const shippingNum = rawShipping === '' ? 10 : Math.max(0, Number(rawShipping) || 0);
     try {
-        const res = (await api.post(`${root.value}/conversations/${selectedId.value}/messages/${messageId}/apartado`)).data.data;
+        const res = (await api.post(`${root.value}/conversations/${selectedId.value}/messages/${messageId}/apartado`, {
+            shipping: shippingNum.toFixed(2),
+        })).data.data;
         const addedCount = Array.isArray(res.added) ? res.added.length : 0;
         const skippedCount = Array.isArray(res.skipped) ? res.skipped.length : 0;
-        let text = `Apartado #${res.basket_number} listo para ${res.customer_name} (${addedCount} artículo${addedCount === 1 ? '' : 's'} agregado${addedCount === 1 ? '' : 's'}).`;
+        const shipTxt = ` · Shipping: US$ ${res.shipping_total ?? shippingNum.toFixed(2)}`;
+        let text = `Apartado #${res.basket_number} listo para ${res.customer_name} (${addedCount} artículo${addedCount === 1 ? '' : 's'}${shipTxt}).`;
         if (skippedCount > 0) {
             text += ` Omitidos: ${res.skipped.join(', ')}.`;
         }
@@ -1362,6 +1376,17 @@ defineExpose({ openConversation, reload: loadConversations });
                                             <span class="wa-product-price">{{ prod.price }}</span>
                                         </span>
                                     </button>
+                                    <div v-if="canSend && m.direction === 'inbound' && !m.is_internal" class="wa-shipping-row">
+                                        <label :for="`wa-ship-${m.id}`">Shipping (US$)</label>
+                                        <input
+                                            :id="`wa-ship-${m.id}`"
+                                            type="number"
+                                            min="0"
+                                            step="0.50"
+                                            :value="msgShippingValue(m.id)"
+                                            @input="setMsgShippingValue(m.id, ($event.target as HTMLInputElement).value)"
+                                        />
+                                    </div>
                                     <button
                                         v-if="canSend && m.direction === 'inbound' && !m.is_internal"
                                         type="button"
@@ -2690,6 +2715,30 @@ defineExpose({ openConversation, reload: loadConversations });
     color: #9b7229;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
+}
+.wa-shipping-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    border: 1px solid #e5dac9;
+    background: #fff;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #4f4133;
+}
+.wa-shipping-row input {
+    width: 96px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    border: 1px solid #d5c7b2;
+    font-size: 0.85rem;
+    font-weight: 700;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: #1f1711;
 }
 .wa-create-apartado-btn {
     width: 100%;
