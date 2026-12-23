@@ -47,7 +47,7 @@ final class InvoiceDocument
             $business = json_decode($invoice->business_snapshot, true, flags: JSON_THROW_ON_ERROR);
             $store = DB::table('stores')->where('id', $invoice->store_id)->first();
             if ($store) {
-                $business['name'] = $store->name ?: ($business['name'] ?? 'BShop');
+                $business['name'] = ($business['name'] ?? '') ?: ($store->name ?: 'BShop');
                 $business['phone'] = $business['phone'] ?? $store->phone;
                 $business['address'] = $business['address'] ?? $store->address;
                 $business['store_code'] = $business['store_code'] ?? $store->code;

@@ -125,6 +125,7 @@ const showMobileChatDetails = ref(false);
 const showMobileTools = ref(false);
 
 const whatsappReady = ref(false);
+const businessName = ref('');
 const needsAppSecret = ref(false);
 const conversations = ref<ConversationSummary[]>([]);
 const crmStages = ref<CrmStage[]>([
@@ -502,6 +503,9 @@ async function loadConversations(silent = false) {
             })
         ).data.data;
         whatsappReady.value = !!res.whatsapp_ready;
+        if (typeof res.business_name === 'string' && res.business_name.trim()) {
+            businessName.value = res.business_name.trim();
+        }
         needsAppSecret.value = !!res.needs_app_secret;
         conversations.value = res.conversations || [];
         if (Array.isArray(res.crm_stages) && res.crm_stages.length) crmStages.value = res.crm_stages;
@@ -1120,7 +1124,7 @@ defineExpose({ openConversation, reload: loadConversations });
                 <div class="wa-conv-header">
                     <div>
                         <h2>Conversaciones</h2>
-                        <small class="muted">{{ store?.name || 'Sucursal activa' }}</small>
+                        <small class="muted">{{ businessName || store?.name || 'Sucursal activa' }}</small>
                     </div>
                     <button type="button" class="button secondary wa-refresh-btn" :disabled="loadingList" @click="loadConversations()">
                         Actualizar

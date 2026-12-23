@@ -19,9 +19,11 @@ class WhatsAppInboxController extends Controller
     public function index(Request $request, StoreContext $context, WhatsAppInboxService $inbox)
     {
         $search = (string) $request->query('q', '');
+        $data = $inbox->listConversations($context->store()->id, $search);
+        $data['business_name'] = \App\Models\BusinessProfile::current()->name ?: $context->store()->name;
 
         return response()->json([
-            'data' => $inbox->listConversations($context->store()->id, $search),
+            'data' => $data,
         ]);
     }
 

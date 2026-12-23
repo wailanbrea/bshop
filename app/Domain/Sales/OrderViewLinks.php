@@ -97,7 +97,7 @@ final class OrderViewLinks
             $position = OrderSettlement::position($order, $invoice?->id, true);
             $paid = $position['paid_total'];
 
-            return ['number' => $order->basket_number ?: $order->id, 'store_name' => $store->name, 'currency' => $order->currency, 'return_pending' => $invoice ? ReturnReceiptState::pendingInvoice($invoice->id) : false,
+            return ['number' => $order->basket_number ?: $order->id, 'store_name' => \App\Models\BusinessProfile::current()->name ?: $store->name, 'currency' => $order->currency, 'return_pending' => $invoice ? ReturnReceiptState::pendingInvoice($invoice->id) : false,
                 'status' => $order->status, 'shipped' => (bool) $order->shipped_at, 'subtotal' => $order->subtotal,
                 'discount' => $order->discount_total, 'tax' => $order->tax_total, 'shipping' => $order->shipping_total,
                 'total' => $position['net_total'], 'original_total' => $order->grand_total, 'return_credit_total' => $position['return_credit_total'], 'refunded_total' => $position['refunded_total'], 'credit_available' => $position['credit_available'], 'paid' => $paid, 'pending' => $position['pending_total'],
