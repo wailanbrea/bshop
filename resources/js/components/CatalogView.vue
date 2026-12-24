@@ -139,7 +139,7 @@ function productWaLink(productId: number): string {
 async function copyPublicCatalogLink() {
     const url = publicCatalogUrl();
     const text = [
-        `🛍️ *Catálogo disponible · ${props.store?.name || props.business.name}*`,
+        `🛍️ *Catálogo disponible · ${props.business?.name || props.store?.name}*`,
         `Mira todas las prendas con fotos, precios y disponibilidad en vivo aquí:`,
         `👉 ${url}`,
         `Toca cualquier prenda para apartarla al instante por WhatsApp ✨`,
@@ -160,7 +160,7 @@ async function copyGroupList() {
         error.value = 'No hay productos con stock disponible en esta vista para copiar.';
         return;
     }
-    const header = `🛍️ *DISPONIBLES HOY · ${props.store?.name || props.business.name}*`;
+    const header = `🛍️ *DISPONIBLES HOY · ${props.business?.name || props.store?.name}*`;
     const body = available.map((p, i) => {
         const link = productWaLink(p.id);
         const line1 = `${i + 1}. *${p.name}* — ${cardDisplayPrice(p)} (Código: *K-${p.id}*)`;
