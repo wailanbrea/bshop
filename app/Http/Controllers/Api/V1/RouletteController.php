@@ -100,7 +100,6 @@ class RouletteController extends Controller
             ->where('status', 'active')
             ->whereHas('variants', fn ($q) => $q->where('is_active', true))
             ->orderByDesc('id')
-            ->limit(250)
             ->get();
 
         $variantIds = $products->flatMap(fn (Product $p) => $p->variants->pluck('id'))->all();
