@@ -33,7 +33,6 @@ class PublicCatalogController extends Controller
                 'variants.attributeValues.attribute:id,name',
             ])
             ->orderByDesc('id')
-            ->limit(300)
             ->get();
 
         $allVariantIds = $products->flatMap(fn ($p) => $p->variants->pluck('id'))->all();
