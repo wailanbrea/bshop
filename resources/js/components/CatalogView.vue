@@ -30,7 +30,7 @@ const bulkOpener = ref<HTMLElement | null>(null);
 const bulkScope = ref<'selected' | 'category'>('selected');
 const bulkCategoryId = ref<number | ''>('');
 const bulkMode = ref<'fixed' | 'delta_amount' | 'delta_percent'>('fixed');
-const bulkValue = ref('');
+const bulkValue = ref<string | number>('');
 const bulkBusy = ref(false);
 const bulkError = ref('');
 type BulkPreviewRow = { product_id: number; code: string; product_name: string; sku: string; old_price: string; new_price: string };
@@ -77,8 +77,9 @@ watch([bulkScope, bulkCategoryId, bulkMode, bulkValue, bulkSelectedIds], () => {
 });
 async function runBulkPrice(dryRun: boolean) {
     if (bulkBusy.value) return;
-    const numVal = Number(bulkValue.value);
-    if (bulkValue.value.trim() === '' || Number.isNaN(numVal)) {
+    const rawVal = String(bulkValue.value ?? '').trim();
+    const numVal = Number(rawVal);
+    if (rawVal === '' || Number.isNaN(numVal)) {
         bulkError.value = 'Escribe un valor numérico válido.';
         return;
     }

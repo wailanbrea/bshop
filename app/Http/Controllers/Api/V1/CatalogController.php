@@ -309,7 +309,7 @@ class CatalogController extends Controller
     {
         $data = $request->validate([
             'scope' => ['required', Rule::in(['selected', 'category'])],
-            'product_ids' => ['required_if:scope,selected', 'array', 'min:1', 'max:500'],
+            'product_ids' => ['required_if:scope,selected', 'nullable', 'array', 'min:1', 'max:500'],
             'product_ids.*' => ['integer', 'min:1'],
             'category_id' => ['required_if:scope,category', 'nullable', 'integer', 'exists:categories,id'],
             'store_id' => ['nullable', 'integer', 'min:1'],
