@@ -23,6 +23,104 @@ const products = ref<CatalogProduct[]>([]); const page = ref(1); const lastPage 
 const query = ref(''); const category = ref<number | ''>(''); const brand = ref<number | ''>(''); const status = ref('active'); const type = ref('');
 const loading = ref(true); const error = ref(''); const notice = ref(''); const organizing = ref(false);
 const importing = ref(false);
+const bulkPriceMode = ref(false);
+const bulkSelectedIds = ref<number[]>([]);
+const bulkModalOpen = ref(false);
+const bulkOpener = ref<HTMLElement | null>(null);
+const bulkScope = ref<'selected' | 'category'>('selected');
+const bulkCategoryId = ref<number | ''>('');
+const bulkMode = ref<'fixed' | 'delta_amount' | 'delta_percent'>('fixed');
+const bulkValue = ref('');
+const bulkBusy = ref(false);
+const bulkError = ref('');
+type BulkPreviewRow = { product_id: number; code: string; product_name: string; sku: string; old_price: string; new_price: string };
+const bulkPreview = ref<{ products_count: number; variants_count: number; total_variants: number; preview: BulkPreviewRow[] } | null>(null);
+
+function toggleBulkMode() {
+    bulkPriceMode.value = !bulkPriceMode.value;
+    if (!bulkPriceMode.value) {
+        bulkSelectedIds.value = [];
+    }
+}
+function toggleBulkProduct(id: number) {
+    if (bulkSelectedIds.value.includes(id)) {
+        bulkSelectedIds.value = bulkSelectedIds.value.filter((x) => x !== id);
+    } else {
+        bulkSelectedIds.value = [...bulkSelectedIds.value, id];
+    }
+}
+function selectVisibleBulkProducts() {
+    const set = new Set(bulkSelectedIds.value);
+    for (const p of products.value) set.add(p.id);
+    bulkSelectedIds.value = Array.from(set);
+}
+function openBulkPriceModal(event: Event) {
+    bulkOpener.value = event.currentTarget as HTMLElement;
+    bulkError.value = '';
+    bulkPreview.value = null;
+    if (bulkSelectedIds.value.length > 0) {
+        bulkScope.value = 'selected';
+    } else {
+        bulkScope.value = 'category';
+        if (category.value !== '') bulkCategoryId.value = category.value;
+    }
+    bulkModalOpen.value = true;
+}
+function closeBulkPriceModal() {
+    if (bulkBusy.value) return;
+    bulkModalOpen.value = false;
+    bulkError.value = '';
+}
+watch([bulkScope, bulkCategoryId, bulkMode, bulkValue, bulkSelectedIds], () => {
+    bulkPreview.value = null;
+    bulkError.value = '';
+});
+async function runBulkPrice(dryRun: boolean) {
+    if (bulkBusy.value) return;
+    const numVal = Number(bulkValue.value);
+    if (bulkValue.value.trim() === '' || Number.isNaN(numVal)) {
+        bulkError.value = 'Escribe un valor numérico válido.';
+        return;
+    }
+    if (bulkScope.value === 'selected' && !bulkSelectedIds.value.length) {
+        bulkError.value = 'Selecciona al menos un producto o cambia el alcance a Toda una categoría.';
+        return;
+    }
+    if (bulkScope.value === 'category' && bulkCategoryId.value === '') {
+        bulkError.value = 'Elige la categoría a actualizar.';
+        return;
+    }
+    bulkBusy.value = true;
+    bulkError.value = '';
+    try {
+        const res = (
+            await api.post('/business/products/bulk-price', {
+                scope: bulkScope.value,
+                product_ids: bulkScope.value === 'selected' ? bulkSelectedIds.value : undefined,
+                category_id: bulkScope.value === 'category' ? Number(bulkCategoryId.value) : undefined,
+                store_id: props.store?.id || undefined,
+                mode: bulkMode.value,
+                value: numVal,
+                dry_run: dryRun,
+            })
+        ).data.data;
+        if (dryRun) {
+            bulkPreview.value = res;
+        } else {
+            bulkModalOpen.value = false;
+            bulkPriceMode.value = false;
+            bulkSelectedIds.value = [];
+            bulkPreview.value = null;
+            bulkValue.value = '';
+            notice.value = `Precios actualizados: ${res.products_updated} ${res.products_updated === 1 ? 'producto' : 'productos'} (${res.variants_updated} ${res.variants_updated === 1 ? 'variante modificada' : 'variantes modificadas'}).`;
+            await loadProducts(page.value);
+        }
+    } catch (e) {
+        bulkError.value = errorMessage(e);
+    } finally {
+        bulkBusy.value = false;
+    }
+}
 const filtersOpen = ref(false);
 const buyersOpen = ref(false);
 const photosOpen = ref(false); const photoOpener = ref<HTMLElement | null>(null);
@@ -354,6 +452,7 @@ onUnmounted(() => { ++request; ++detailRequest; controller?.abort(); clearTimeou
                 <button v-if="store" type="button" class="tool-pill" @click="copyPublicCatalogLink">🌐 Catálogo con fotos</button>
                 <button v-if="store" type="button" class="tool-pill" :disabled="loading || !products.length" @click="copyGroupList">📋 Lista para grupo</button>
                 <button type="button" class="tool-pill" :disabled="loading || detailLoading" @click="refreshCatalog">Actualizar</button>
+                <button v-if="manage" type="button" class="tool-pill" :class="{ active: bulkPriceMode }" @click="toggleBulkMode">{{ bulkPriceMode ? '✕ Salir de precios' : '💲 Cambiar precios' }}</button>
                 <button v-if="manage" type="button" class="tool-pill" @click="organizing = true">Organizar catálogo</button>
                 <button v-if="manage" type="button" class="tool-pill" @click="openImport">Importar CSV</button>
             </div>
@@ -503,9 +602,9 @@ onUnmounted(() => { ++request; ++detailRequest; controller?.abort(); clearTimeou
             </section>
             <p v-if="loading" class="notice" role="status">Buscando productos…</p>
             <template v-else>
-                <div class="catalog-results"><strong>{{ total }} {{ total === 1 ? 'producto' : 'productos' }}</strong><span class="muted">Toca un producto para ver detalles.</span></div>
+                <div class="catalog-results"><strong>{{ total }} {{ total === 1 ? 'producto' : 'productos' }}</strong><span class="muted">{{ bulkPriceMode ? 'Toca las tarjetas que quieras seleccionar para cambiarles el precio.' : 'Toca un producto para ver detalles.' }}</span></div>
                 <section class="product-grid" aria-label="Catálogo de productos">
-                    <article v-for="product in products" :key="product.id" class="product-card product-card-carousel">
+                    <article v-for="product in products" :key="product.id" class="product-card product-card-carousel" :class="{ 'card-bulk-selected': bulkPriceMode && bulkSelectedIds.includes(product.id) }">
                         <div class="product-visual product-visual-carousel" :class="{ service: product.product_type === 'service' }" @touchstart.passive="onCardTouchStart" @touchend.passive="onCardTouchEnd(product, $event)">
                             <img
                                 v-if="activeCardImage(product)"
@@ -513,9 +612,17 @@ onUnmounted(() => { ++request; ++detailRequest; controller?.abort(); clearTimeou
                                 :alt="activeCardImage(product)?.alt_text || product.name"
                                 loading="lazy"
                                 class="product-card-photo"
-                                @click="detail(product.id)"
+                                @click="bulkPriceMode ? toggleBulkProduct(product.id) : detail(product.id)"
                             >
-                            <span v-else aria-hidden="true" @click="detail(product.id)">{{ product.product_type === 'service' ? '✦' : product.name.slice(0, 1).toUpperCase() }}</span>
+                            <span v-else aria-hidden="true" @click="bulkPriceMode ? toggleBulkProduct(product.id) : detail(product.id)">{{ product.product_type === 'service' ? '✦' : product.name.slice(0, 1).toUpperCase() }}</span>
+                            <button
+                                v-if="bulkPriceMode"
+                                type="button"
+                                class="bulk-check-badge"
+                                :class="{ checked: bulkSelectedIds.includes(product.id) }"
+                                :aria-label="`Seleccionar ${product.name}`"
+                                @click.stop="toggleBulkProduct(product.id)"
+                            >{{ bulkSelectedIds.includes(product.id) ? '✓' : '' }}</button>
                             <span class="card-cat-badge">{{ product.category?.name || 'Sin categoría' }}</span>
                             <span v-if="product.status === 'archived'" class="card-arch-badge">Archivado</span>
                             <template v-if="orderedImages(product).length > 1">
@@ -536,7 +643,7 @@ onUnmounted(() => { ++request; ++detailRequest; controller?.abort(); clearTimeou
                             </template>
                         </div>
                         <div class="product-card-bottom">
-                            <button type="button" class="product-card-body product-card-open" :aria-label="`Ver ${product.name}`" @click="detail(product.id)">
+                            <button type="button" class="product-card-body product-card-open" :aria-label="`Ver ${product.name}`" @click="bulkPriceMode ? toggleBulkProduct(product.id) : detail(product.id)">
                                 <h2 class="product-card-title">{{ product.name }}</h2>
                                 <p v-if="cardDisplayVariantLabel(product)" class="product-variant-tag">{{ cardDisplayVariantLabel(product) }}</p>
                                 <strong class="product-price">{{ cardDisplayPrice(product) }}</strong>
@@ -625,6 +732,101 @@ onUnmounted(() => { ++request; ++detailRequest; controller?.abort(); clearTimeou
         :currency="business.default_currency"
         @close="buyersOpen = false"
     />
+
+    <!-- Barra flotante de selección masiva de precios -->
+    <div v-if="bulkPriceMode && manage && !selected" class="bulk-float-bar" role="region" aria-label="Acciones de cambio masivo de precios">
+        <span class="bulk-float-count"><strong>{{ bulkSelectedIds.length }}</strong> {{ bulkSelectedIds.length === 1 ? 'seleccionado' : 'seleccionados' }}</span>
+        <div class="bulk-float-actions">
+            <button type="button" class="button secondary" @click="selectVisibleBulkProducts">Seleccionar visibles</button>
+            <button v-if="bulkSelectedIds.length" type="button" class="button secondary" @click="bulkSelectedIds = []">Limpiar</button>
+            <button type="button" class="button primary" @click="openBulkPriceModal($event)">Ajustar precios →</button>
+            <button type="button" class="button secondary" @click="toggleBulkMode">Salir</button>
+        </div>
+    </div>
+
+    <!-- Modal de cambio masivo de precios -->
+    <AppDialog
+        v-if="manage"
+        :open="bulkModalOpen"
+        title="Cambiar precios en lote"
+        :busy="bulkBusy"
+        :opener="bulkOpener"
+        @close="closeBulkPriceModal"
+    >
+        <div class="bulk-modal-body">
+            <div class="bulk-field">
+                <span class="bulk-label">¿A qué productos aplicar?</span>
+                <div class="bulk-pills">
+                    <button type="button" class="variant-pill" :class="{ active: bulkScope === 'selected' }" @click="bulkScope = 'selected'">Seleccionados ({{ bulkSelectedIds.length }})</button>
+                    <button type="button" class="variant-pill" :class="{ active: bulkScope === 'category' }" @click="bulkScope = 'category'">Toda una categoría</button>
+                </div>
+            </div>
+
+            <div v-if="bulkScope === 'category'" class="bulk-field">
+                <label class="bulk-label" for="bulk-cat-select">Categoría</label>
+                <select id="bulk-cat-select" v-model="bulkCategoryId" class="bulk-input">
+                    <option value="">Elige una categoría…</option>
+                    <option v-for="c in options.categories" :key="c.id" :value="c.id">{{ c.name }}</option>
+                </select>
+            </div>
+
+            <div class="bulk-field">
+                <span class="bulk-label">Tipo de ajuste</span>
+                <div class="bulk-pills">
+                    <button type="button" class="variant-pill" :class="{ active: bulkMode === 'fixed' }" @click="bulkMode = 'fixed'">Precio fijo</button>
+                    <button type="button" class="variant-pill" :class="{ active: bulkMode === 'delta_amount' }" @click="bulkMode = 'delta_amount'">Sumar / Restar ($)</button>
+                    <button type="button" class="variant-pill" :class="{ active: bulkMode === 'delta_percent' }" @click="bulkMode = 'delta_percent'">Subir / Bajar (%)</button>
+                </div>
+            </div>
+
+            <div class="bulk-field">
+                <label class="bulk-label" for="bulk-val-input">
+                    {{ bulkMode === 'fixed' ? `Nuevo precio (${business.default_currency})` : bulkMode === 'delta_amount' ? `Monto a sumar o restar (${business.default_currency})` : 'Porcentaje (%)' }}
+                </label>
+                <input
+                    id="bulk-val-input"
+                    v-model="bulkValue"
+                    type="number"
+                    step="0.01"
+                    inputmode="decimal"
+                    class="bulk-input"
+                    :placeholder="bulkMode === 'fixed' ? 'Ej. 25.00' : bulkMode === 'delta_amount' ? 'Ej. -5.00 o 10.00' : 'Ej. -20 o 15'"
+                />
+                <small class="muted">
+                    {{ bulkMode === 'fixed' ? 'Todos los productos elegidos quedarán con este precio.' : 'Usa signo negativo para rebajar (ej. -5 o -20). Mínimo US$ 0.01.' }}
+                </small>
+            </div>
+
+            <p v-if="bulkError" class="notice error" role="alert">{{ bulkError }}</p>
+
+            <div v-if="bulkPreview" class="bulk-preview-box">
+                <div class="bulk-preview-head">
+                    <strong>Vista previa: {{ bulkPreview.products_count }} {{ bulkPreview.products_count === 1 ? 'producto' : 'productos' }} · {{ bulkPreview.variants_count }} {{ bulkPreview.variants_count === 1 ? 'variante cambiará' : 'variantes cambiarán' }}</strong>
+                </div>
+                <div v-if="bulkPreview.preview.length" class="bulk-preview-list">
+                    <div v-for="row in bulkPreview.preview" :key="`${row.product_id}-${row.sku}`" class="bulk-preview-row">
+                        <span class="bulk-preview-name">{{ row.code }} · {{ row.product_name }}</span>
+                        <span class="bulk-preview-prices">
+                            <span class="bulk-old-price">{{ amount(row.old_price, business.default_currency) }}</span>
+                            <span>→</span>
+                            <strong class="bulk-new-price">{{ amount(row.new_price, business.default_currency) }}</strong>
+                        </span>
+                    </div>
+                </div>
+                <p v-else class="muted" style="margin: 6px 0 0;">No se encontraron variantes activas para ese filtro.</p>
+            </div>
+        </div>
+        <template #footer>
+            <button type="button" class="button secondary" :disabled="bulkBusy" @click="closeBulkPriceModal">Cancelar</button>
+            <button type="button" class="button secondary" :disabled="bulkBusy" @click="runBulkPrice(true)">{{ bulkBusy && !bulkPreview ? 'Calculando…' : 'Ver vista previa' }}</button>
+            <button
+                type="button"
+                class="button primary"
+                :disabled="bulkBusy || !bulkPreview || bulkPreview.variants_count === 0"
+                @click="runBulkPrice(false)"
+            >{{ bulkBusy && bulkPreview ? 'Aplicando…' : '✓ Aplicar nuevos precios' }}</button>
+        </template>
+    </AppDialog>
 </template>
 
 <style scoped>
@@ -1106,5 +1308,142 @@ onUnmounted(() => { ++request; ++detailRequest; controller?.abort(); clearTimeou
     .detail-photo-stage {
         height: 240px;
     }
+}
+.tool-pill.active {
+    background: #6a46d8;
+    border-color: #6a46d8;
+    color: #fff;
+}
+.card-bulk-selected {
+    border-color: #6a46d8 !important;
+    box-shadow: 0 0 0 2px rgba(106, 70, 216, 0.25);
+}
+.bulk-check-badge {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 6;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 2px solid #fff;
+    background: rgba(24, 18, 36, 0.55);
+    color: #fff;
+    font-weight: 800;
+    font-size: 0.95rem;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+.bulk-check-badge.checked {
+    background: #6a46d8;
+    border-color: #fff;
+}
+.bulk-float-bar {
+    position: fixed;
+    left: 14px;
+    right: 14px;
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    z-index: 45;
+    max-width: 820px;
+    margin: 0 auto;
+    background: #1f172b;
+    color: #fff;
+    border-radius: 16px;
+    padding: 12px 14px;
+    box-shadow: 0 14px 34px rgba(18, 12, 28, 0.35);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.bulk-float-count {
+    font-size: 0.9rem;
+    white-space: nowrap;
+}
+.bulk-float-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.bulk-modal-body {
+    display: grid;
+    gap: 14px;
+    max-height: 62dvh;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+.bulk-field {
+    display: grid;
+    gap: 6px;
+}
+.bulk-label {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: #3a2d4d;
+}
+.bulk-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.bulk-input {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid #d5c9ea;
+    font-size: 1rem;
+    background: #fff;
+}
+.bulk-preview-box {
+    border: 1px solid #e4dbf2;
+    background: #faf7ff;
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+.bulk-preview-head {
+    font-size: 0.84rem;
+    color: #322745;
+    margin-bottom: 8px;
+}
+.bulk-preview-list {
+    display: grid;
+    gap: 6px;
+    max-height: 200px;
+    overflow-y: auto;
+}
+.bulk-preview-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 8px;
+    background: #fff;
+    border-radius: 8px;
+    border: 1px solid #ece5f6;
+    font-size: 0.82rem;
+}
+.bulk-preview-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.bulk-preview-prices {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+.bulk-old-price {
+    color: #6b7280;
+    text-decoration: line-through;
+}
+.bulk-new-price {
+    color: #4c1d95;
 }
 </style>

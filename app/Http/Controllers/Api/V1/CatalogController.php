@@ -304,4 +304,110 @@ class CatalogController extends Controller
 
         return response()->json(['data' => (new CatalogVariantResource($result['variant']))->resolve($request), 'meta' => ['product_version' => $result['product_version']]]);
     }
+
+    public function bulkUpdatePrices(Request $request, StoreAuthorizationService $stores)
+    {
+        $data = $request->validate([
+            'scope' => ['required', Rule::in(['selected', 'category'])],
+            'product_ids' => ['required_if:scope,selected', 'array', 'min:1', 'max:500'],
+            'product_ids.*' => ['integer', 'min:1'],
+            'category_id' => ['required_if:scope,category', 'nullable', 'integer', 'exists:categories,id'],
+            'store_id' => ['nullable', 'integer', 'min:1'],
+            'mode' => ['required', Rule::in(['fixed', 'delta_amount', 'delta_percent'])],
+            'value' => ['required', 'numeric', 'between:-999999,999999'],
+            'dry_run' => ['nullable', 'boolean'],
+        ]);
+
+        $accessibleIds = $stores->accessibleIds($request->user());
+        $requestedStoreId = isset($data['store_id']) ? (int) $data['store_id'] : null;
+        if ($requestedStoreId !== null) {
+            abort_unless(in_array($requestedStoreId, $accessibleIds, true), 404);
+        }
+
+        $query = Product::query()
+            ->where('status', 'active')
+            ->with(['variants' => fn ($q) => $q->where('is_active', true)->orderBy('id')]);
+
+        if ($requestedStoreId !== null) {
+            $query->where('store_id', $requestedStoreId);
+        } elseif (! empty($accessibleIds)) {
+            $query->whereIn('store_id', $accessibleIds);
+        } else {
+            $query->whereRaw('1 = 0');
+        }
+
+        if ($data['scope'] === 'selected') {
+            $query->whereIn('id', array_values(array_unique(array_map('intval', $data['product_ids'] ?? []))));
+        } else {
+            $query->where('category_id', (int) $data['category_id']);
+        }
+
+        $products = $query->orderByDesc('id')->get();
+        $mode = (string) $data['mode'];
+        $val = (float) $data['value'];
+        $dryRun = (bool) ($data['dry_run'] ?? false);
+
+        $preview = [];
+        $updates = [];
+        $affectedProducts = 0;
+
+        foreach ($products as $product) {
+            if ($product->variants->isEmpty()) {
+                continue;
+            }
+            $affectedProducts++;
+            foreach ($product->variants as $variant) {
+                $old = round((float) $variant->sale_price, 2);
+                $new = match ($mode) {
+                    'fixed' => max(0.01, round($val, 2)),
+                    'delta_amount' => max(0.01, round($old + $val, 2)),
+                    'delta_percent' => max(0.01, round($old * (1 + $val / 100), 2)),
+                };
+
+                if (count($preview) < 60) {
+                    $preview[] = [
+                        'product_id' => $product->id,
+                        'code' => 'K-'.$product->id,
+                        'product_name' => $product->name,
+                        'sku' => $variant->sku,
+                        'old_price' => number_format($old, 2, '.', ''),
+                        'new_price' => number_format($new, 2, '.', ''),
+                    ];
+                }
+
+                if (abs($new - $old) >= 0.005) {
+                    $updates[] = ['variant' => $variant, 'new_price' => number_format($new, 2, '.', '')];
+                }
+            }
+        }
+
+        if ($dryRun) {
+            return response()->json([
+                'data' => [
+                    'dry_run' => true,
+                    'products_count' => $affectedProducts,
+                    'variants_count' => count($updates),
+                    'total_variants' => $products->sum(fn ($p) => $p->variants->count()),
+                    'preview' => $preview,
+                ],
+            ]);
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($updates): void {
+            foreach ($updates as $row) {
+                $variant = $row['variant'];
+                $variant->sale_price = $row['new_price'];
+                $variant->save();
+            }
+        });
+
+        return response()->json([
+            'data' => [
+                'dry_run' => false,
+                'products_updated' => $affectedProducts,
+                'variants_updated' => count($updates),
+                'preview' => $preview,
+            ],
+        ]);
+    }
 }

@@ -95,6 +95,7 @@ Route::middleware(['auth:sanctum', 'active', 'auth.session'])->group(function ()
                 Route::post('revert', [CatalogImportController::class, 'revert']);
             });
             Route::post('products', [CatalogController::class, 'create']);
+            Route::post('products/bulk-price', [CatalogController::class, 'bulkUpdatePrices']);
             Route::patch('products/{product}', [CatalogController::class, 'update'])->whereNumber('product');
             Route::delete('products/{product}', [CatalogController::class, 'destroy'])->whereNumber('product');
             Route::post('products/{product}/variants', [CatalogController::class, 'addVariant'])->whereNumber('product');
